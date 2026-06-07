@@ -126,6 +126,11 @@ func (m *EmbeddingManager) IndexDocument(ctx context.Context, doc Document, forc
 	chunks := chunking.ChunkMarkdown(doc.Content, chunking.DefaultOptions())
 	if len(chunks) == 0 {
 		log.Printf("No chunks generated for document %s", doc.RelPath)
+		// Clear any previously-indexed chunks (the doc may have become empty)
+		// and release the pending record so it can't be reused.
+		if err := m.store.InsertChunks(doc.RelPath, nil); err != nil {
+			return fmt.Errorf("failed to clear chunks: %w", err)
+		}
 		return nil
 	}
 
