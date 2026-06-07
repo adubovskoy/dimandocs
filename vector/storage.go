@@ -55,6 +55,9 @@ type ChunkEmbedding struct {
 	Embedding []float32
 }
 
+// Ensure ChromemStore satisfies the Store interface at compile time.
+var _ Store = (*ChromemStore)(nil)
+
 // Store defines the interface for vector storage operations.
 type Store interface {
 	Initialize() error
@@ -404,6 +407,11 @@ func (s *ChromemStore) queryAllLocked(where map[string]string) ([]chromem.Result
 	}
 	probe := make([]float32, s.dimension)
 	probe[0] = 1
+	// Passing the total count as nResults is safe even with a where filter:
+	// chromem validates nResults against the total document count (pre-filter),
+	// then trims the result to the number of matching documents. The probe
+	// direction is irrelevant because we request every matching document and
+	// callers re-sort by chunk index.
 	res, err := s.collection.QueryEmbedding(context.Background(), probe, count, where, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to enumerate collection: %w", err)
