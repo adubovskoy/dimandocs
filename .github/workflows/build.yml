@@ -47,9 +47,10 @@ jobs:
             goos: darwin
             goarch: arm64
             artifact: dimandocs-macos-arm64
-          # Windows build disabled due to sqlite-vec CGO linking conflicts
-          # Both mattn/go-sqlite3 and sqlite-vec-go-bindings bundle sqlite3.c
-          # causing duplicate symbol errors at link time
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+            artifact: dimandocs-windows-amd64.exe
 
     runs-on: ${{ matrix.os }}
 
@@ -84,7 +85,7 @@ jobs:
       - name: Build binary
         shell: bash
         env:
-          CGO_ENABLED: 1
+          CGO_ENABLED: 0
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
@@ -116,6 +117,7 @@ jobs:
           mkdir -p release
           cp artifacts/dimandocs-linux-amd64/dimandocs-linux-amd64 release/
           cp artifacts/dimandocs-macos-arm64/dimandocs-macos-arm64 release/
+          cp artifacts/dimandocs-windows-amd64.exe/dimandocs-windows-amd64.exe release/
           cp dimandocs.json release/
           cp README.md release/
           ls -lh release/
@@ -127,5 +129,6 @@ jobs:
           files: |
             release/dimandocs-linux-amd64
             release/dimandocs-macos-arm64
+            release/dimandocs-windows-amd64.exe
             release/dimandocs.json
             release/README.md
