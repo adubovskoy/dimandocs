@@ -2,6 +2,10 @@ dimandocs
 artifacts
 CLAUDE.md
 
+# Brainstorm artifacts
+.superpowers/
+docs/superpowers
+
 # Frontend
 frontend/node_modules
 frontend/dist

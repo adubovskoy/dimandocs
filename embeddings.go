@@ -15,7 +15,7 @@ import (
 
 // EmbeddingManager handles document embedding and vector search
 type EmbeddingManager struct {
-	store   *vector.SQLiteStore
+	store   *vector.ChromemStore
 	embed   embedding.Service
 	enabled bool
 }
@@ -26,11 +26,8 @@ func NewEmbeddingManager(cfg EmbeddingsConfig) (*EmbeddingManager, error) {
 		return &EmbeddingManager{enabled: false}, nil
 	}
 
-	// Initialize vector store
-	store := vector.NewSQLiteStore(cfg.DBPath)
-	if err := store.Initialize(); err != nil {
-		return nil, fmt.Errorf("failed to initialize vector store: %w", err)
-	}
+	// Create vector store (initialized after the embedding dimension is known)
+	store := vector.NewChromemStore(cfg.DBPath)
 
 	// Initialize embedding service
 	var embedService embedding.Service
@@ -66,8 +63,13 @@ func NewEmbeddingManager(cfg EmbeddingsConfig) (*EmbeddingManager, error) {
 		return nil, fmt.Errorf("failed to create embedding service: %w", err)
 	}
 
-	// Update vector store dimension based on embedding service
-	store.SetDimension(embedService.Dimension())
+	// Set dimension, then initialize (recreates the collection if the dimension changed)
+	if err := store.SetDimension(embedService.Dimension()); err != nil {
+		return nil, fmt.Errorf("failed to set vector dimension: %w", err)
+	}
+	if err := store.Initialize(); err != nil {
+		return nil, fmt.Errorf("failed to initialize vector store: %w", err)
+	}
 
 	return &EmbeddingManager{
 		store:   store,
@@ -116,8 +118,7 @@ func (m *EmbeddingManager) IndexDocument(ctx context.Context, doc Document, forc
 	log.Printf("Indexing document: %s", doc.RelPath)
 
 	// Upsert document record
-	docID, err := m.store.UpsertDocument(doc.RelPath, doc.Title, contentHash)
-	if err != nil {
+	if err := m.store.UpsertDocument(doc.RelPath, doc.Title, contentHash); err != nil {
 		return fmt.Errorf("failed to upsert document: %w", err)
 	}
 
@@ -125,6 +126,11 @@ func (m *EmbeddingManager) IndexDocument(ctx context.Context, doc Document, forc
 	chunks := chunking.ChunkMarkdown(doc.Content, chunking.DefaultOptions())
 	if len(chunks) == 0 {
 		log.Printf("No chunks generated for document %s", doc.RelPath)
+		// Clear any previously-indexed chunks (the doc may have become empty)
+		// and release the pending record so it can't be reused.
+		if err := m.store.InsertChunks(doc.RelPath, nil); err != nil {
+			return fmt.Errorf("failed to clear chunks: %w", err)
+		}
 		return nil
 	}
 
@@ -150,7 +156,6 @@ func (m *EmbeddingManager) IndexDocument(ctx context.Context, doc Document, forc
 	vectorChunks := make([]vector.Chunk, len(chunks))
 	for i, chunk := range chunks {
 		vectorChunks[i] = vector.Chunk{
-			DocID:        docID,
 			ChunkIndex:   chunk.Index,
 			ChunkText:    chunk.Text,
 			SectionTitle: chunk.SectionTitle,
@@ -159,7 +164,7 @@ func (m *EmbeddingManager) IndexDocument(ctx context.Context, doc Document, forc
 	}
 
 	// Insert chunks
-	if err := m.store.InsertChunks(docID, vectorChunks); err != nil {
+	if err := m.store.InsertChunks(doc.RelPath, vectorChunks); err != nil {
 		return fmt.Errorf("failed to insert chunks: %w", err)
 	}
 
@@ -196,6 +201,24 @@ func (m *EmbeddingManager) GetVectorStore() vector.Store {
 // GetEmbedService returns the embedding service
 func (m *EmbeddingManager) GetEmbedService() embedding.Service {
 	return m.embed
+}
+
+// GetDocumentEmbeddings returns a mean-pooled embedding per document path,
+// or nil when embeddings are disabled.
+func (m *EmbeddingManager) GetDocumentEmbeddings() (map[string][]float32, error) {
+	if !m.enabled {
+		return nil, nil
+	}
+	return m.store.GetAllDocumentEmbeddings()
+}
+
+// GetChunkEmbeddings returns every chunk's section and embedding per document
+// path, or nil when embeddings are disabled.
+func (m *EmbeddingManager) GetChunkEmbeddings() (map[string][]vector.ChunkEmbedding, error) {
+	if !m.enabled {
+		return nil, nil
+	}
+	return m.store.GetAllChunkEmbeddings()
 }
 
 // AppDocumentProvider implements mcp.DocumentProvider for App

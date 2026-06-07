@@ -30,8 +30,7 @@ Download the latest release from GitHub:
 **Available Platforms**:
 - Linux AMD64 (`dimandocs-linux-amd64`)
 - macOS Apple Silicon (`dimandocs-macos-arm64`)
-
-*Note: Windows builds are not available due to sqlite-vec CGO linking conflicts. Build from source on Windows if needed.*
+- Windows AMD64 (`dimandocs-windows-amd64.exe`)
 
 ### Option 2: Build from Source
 
@@ -138,7 +137,7 @@ Configuration for semantic search and MCP server:
 
 Optional fields:
 - `api_key` - API key (auto-detected from env if omitted)
-- `db_path` - Path to SQLite database (default: `embeddings.db`)
+- `db_path` - Path to embeddings storage directory (default: `embeddings-db`)
 
 **Supported providers:**
 
@@ -161,6 +160,25 @@ MCP server configuration:
   }
 }
 ```
+
+#### graph (object, optional)
+Knowledge graph configuration:
+
+```json
+{
+  "graph": {
+    "enabled": true,
+    "similarity_threshold": 0.35,
+    "max_edges_per_node": 5
+  }
+}
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `enabled` | bool | `true` | Turn the knowledge graph on or off |
+| `similarity_threshold` | float | `0.35` | Minimum cosine similarity for a "similar" edge. OpenAI embeddings score related-but-distinct docs around 0.3–0.6, so keep this fairly low; raise it for a sparser graph |
+| `max_edges_per_node` | int | `5` | Maximum similarity edges considered per document |
 
 ## MCP Integration (Chat with Documentation)
 
@@ -262,7 +280,7 @@ DimanDocs includes an MCP (Model Context Protocol) server that allows Claude to 
        "enabled": true,
        "provider": "ollama",
        "model": "nomic-embed-text",
-       "db_path": "embeddings.db"
+       "db_path": "embeddings-db"
      },
      "mcp": {
        "enabled": true,
@@ -349,6 +367,43 @@ Use the `index` command to pre-index documents before using MCP:
 - After adding many new documents
 - After changing embedding provider (dimension change triggers automatic re-index)
 - With `--force` to rebuild index from scratch
+
+## Knowledge Graph
+
+DimanDocs builds an interactive graph of how your documents relate to each other. Open it at the `/graph` route in the web UI (e.g. `http://localhost:8090/graph`). The view is powered by the `GET /api/graph` JSON endpoint, which you can also consume directly.
+
+### Nodes
+
+- Each node is a document. Clicking a node opens that document.
+- Nodes are colored by their source directory, so documents from the same group share a color.
+- Node size reflects the number of connections - more heavily linked documents appear larger.
+
+### Edges
+
+Edges are generated in two ways:
+
+1. **Explicit links** - direct markdown links and `[[wikilinks]]` between documents.
+2. **Semantic similarity** ("similar" edges) - documents whose embeddings are close in vector space.
+
+Similarity edges require `embeddings.enabled: true`. With embeddings disabled, only explicit-link edges are shown. The `similarity_threshold` and `max_edges_per_node` options (see the [graph](#graph-object-optional) config) control how many similarity edges are produced.
+
+### Configuration
+
+```json
+{
+  "graph": {
+    "enabled": true,
+    "similarity_threshold": 0.35,
+    "max_edges_per_node": 5
+  }
+}
+```
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `enabled` | bool | `true` | Turn the knowledge graph on or off |
+| `similarity_threshold` | float | `0.35` | Minimum cosine similarity for a "similar" edge. OpenAI embeddings score related-but-distinct docs around 0.3–0.6, so keep this fairly low; raise it for a sparser graph |
+| `max_edges_per_node` | int | `5` | Maximum similarity edges considered per document |
 
 ## How It Works
 

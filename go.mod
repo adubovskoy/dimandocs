@@ -3,9 +3,8 @@ module dimandocs
 go 1.23.0
 
 require (
-	github.com/asg017/sqlite-vec-go-bindings v0.1.6
 	github.com/mark3labs/mcp-go v0.43.2
-	github.com/mattn/go-sqlite3 v1.14.33
+	github.com/philippgille/chromem-go v0.7.0
 	github.com/russross/blackfriday/v2 v2.1.0
 	github.com/sashabaranov/go-openai v1.41.2
 )

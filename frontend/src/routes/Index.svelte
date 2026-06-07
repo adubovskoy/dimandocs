@@ -91,6 +91,14 @@
         </div>
 
         <div class="flex items-center gap-4">
+          <!-- Graph link -->
+          <a
+            href="/graph"
+            onclick={(e) => { e.preventDefault(); window.__navigate('/graph') }}
+            class="px-3 py-2 rounded-lg bg-slate-700 dark:bg-slate-800 hover:bg-slate-600 dark:hover:bg-slate-700 transition-colors text-sm"
+            title="View knowledge graph"
+          >Graph</a>
+
           <!-- Search -->
           <div class="relative">
             <input

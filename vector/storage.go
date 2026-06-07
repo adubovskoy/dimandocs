@@ -1,446 +1,442 @@
 package vector
 
 import (
-	"database/sql"
+	"context"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
 	"sync"
-	"time"
-	"unsafe"
 
-	sqlite_vec "github.com/asg017/sqlite-vec-go-bindings/cgo"
-	_ "github.com/mattn/go-sqlite3"
+	chromem "github.com/philippgille/chromem-go"
 )
 
 const (
-	DefaultEmbeddingDimension = 3072 // text-embedding-3-large
+	// DefaultEmbeddingDimension matches text-embedding-3-large.
+	DefaultEmbeddingDimension = 3072
+
+	collectionName   = "chunks"
+	metaPath         = "path"
+	metaTitle        = "title"
+	metaContentHash  = "content_hash"
+	metaChunkIndex   = "chunk_index"
+	metaSectionTitle = "section_title"
+	dimFileName      = "dimension.txt"
 )
 
-// Chunk represents a document chunk with its embedding
+// Chunk represents a document chunk with its embedding.
 type Chunk struct {
-	ID           int64
-	DocID        int64
 	ChunkIndex   int
 	ChunkText    string
 	SectionTitle string
 	Embedding    []float32
 }
 
-// DocumentRecord represents a document in the vector store
+// DocumentRecord represents a document in the vector store.
 type DocumentRecord struct {
-	ID          int64
 	Path        string
 	Title       string
 	ContentHash string
-	UpdatedAt   time.Time
 }
 
-// SearchResult represents a search result with similarity score
+// SearchResult represents a search result with similarity score.
 type SearchResult struct {
 	Chunk    Chunk
 	Document DocumentRecord
-	Score    float32
+	Score    float32 // cosine similarity; higher = more similar
 }
 
-// Store defines the interface for vector storage operations
+// ChunkEmbedding is a single chunk's section title and embedding vector.
+type ChunkEmbedding struct {
+	Section   string
+	Embedding []float32
+}
+
+// Ensure ChromemStore satisfies the Store interface at compile time.
+var _ Store = (*ChromemStore)(nil)
+
+// Store defines the interface for vector storage operations.
 type Store interface {
-	// Initialize creates or opens the database
 	Initialize() error
-
-	// Close closes the database connection
 	Close() error
-
-	// UpsertDocument inserts or updates a document record
-	UpsertDocument(path, title, contentHash string) (int64, error)
-
-	// GetDocument retrieves a document by path
+	SetDimension(dim int) error
+	UpsertDocument(path, title, contentHash string) error
 	GetDocument(path string) (*DocumentRecord, error)
-
-	// DeleteDocument removes a document and its chunks
 	DeleteDocument(path string) error
-
-	// InsertChunks inserts chunks for a document (deletes existing first)
-	InsertChunks(docID int64, chunks []Chunk) error
-
-	// Search performs semantic similarity search
+	InsertChunks(path string, chunks []Chunk) error
 	Search(queryEmbedding []float32, limit int) ([]SearchResult, error)
-
-	// GetChunksByDocument retrieves all chunks for a document
-	GetChunksByDocument(docID int64) ([]Chunk, error)
-
-	// NeedsUpdate checks if document needs re-embedding based on content hash
+	GetChunksByDocument(path string) ([]Chunk, error)
+	GetAllDocumentEmbeddings() (map[string][]float32, error)
+	GetAllChunkEmbeddings() (map[string][]ChunkEmbedding, error)
 	NeedsUpdate(path, contentHash string) (bool, error)
 }
 
-// SQLiteStore implements Store using SQLite with sqlite-vec
-type SQLiteStore struct {
-	db        *sql.DB
-	path      string
-	dimension int
-	mu        sync.RWMutex
+// ChromemStore implements Store using chromem-go (pure Go, no CGO).
+type ChromemStore struct {
+	dir        string
+	dimension  int
+	db         *chromem.DB
+	collection *chromem.Collection
+	// pending holds document-level fields between UpsertDocument and InsertChunks.
+	pending map[string]docMeta
+	mu      sync.RWMutex
 }
 
-// NewSQLiteStore creates a new SQLite vector store
-func NewSQLiteStore(dbPath string) *SQLiteStore {
-	return &SQLiteStore{
-		path:      dbPath,
+type docMeta struct {
+	title       string
+	contentHash string
+}
+
+// noopEmbed is never called because every document carries a precomputed embedding,
+// but CreateCollection requires a non-nil EmbeddingFunc.
+func noopEmbed(_ context.Context, _ string) ([]float32, error) {
+	return nil, fmt.Errorf("embedding function should not be called: documents must carry precomputed embeddings")
+}
+
+// NewChromemStore creates a new chromem-backed vector store persisting to dir.
+func NewChromemStore(dir string) *ChromemStore {
+	return &ChromemStore{
+		dir:       dir,
 		dimension: DefaultEmbeddingDimension,
+		pending:   make(map[string]docMeta),
 	}
 }
 
-// SetDimension sets the embedding dimension and recreates the chunks table if needed
-func (s *SQLiteStore) SetDimension(dim int) error {
+// SetDimension sets the embedding dimension. Must be called before Initialize.
+func (s *ChromemStore) SetDimension(dim int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	// Check stored dimension in metadata
-	var storedDim int
-	err := s.db.QueryRow("SELECT value FROM metadata WHERE key = 'dimension'").Scan(&storedDim)
-	if err == nil && storedDim == dim {
-		s.dimension = dim
-		return nil
+	if s.collection != nil {
+		return fmt.Errorf("SetDimension must be called before Initialize")
 	}
-
-	log.Printf("Embedding dimension changed to %d, re-indexing all documents...", dim)
 	s.dimension = dim
-
-	// Drop existing chunks table and recreate with new dimension
-	_, err = s.db.Exec("DROP TABLE IF EXISTS chunks")
-	if err != nil {
-		return fmt.Errorf("failed to drop chunks table: %w", err)
-	}
-
-	// Clear documents table to force re-indexing with new dimension
-	_, err = s.db.Exec("DELETE FROM documents")
-	if err != nil {
-		return fmt.Errorf("failed to clear documents table: %w", err)
-	}
-
-	// Create virtual table for vector search with new dimension
-	_, err = s.db.Exec(fmt.Sprintf(`
-		CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING vec0 (
-			embedding float[%d],
-			doc_id INTEGER,
-			chunk_index INTEGER,
-			chunk_text TEXT,
-			section_title TEXT
-		)
-	`, dim))
-	if err != nil {
-		return fmt.Errorf("failed to create chunks virtual table: %w", err)
-	}
-
-	// Store dimension in metadata
-	_, err = s.db.Exec(`
-		INSERT INTO metadata (key, value) VALUES ('dimension', ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value
-	`, dim)
-	if err != nil {
-		return fmt.Errorf("failed to store dimension: %w", err)
-	}
-
 	return nil
 }
 
-// Initialize creates the database and tables
-func (s *SQLiteStore) Initialize() error {
+// Initialize opens the persistent DB and the chunks collection, recreating the
+// collection if the stored dimension differs from the configured one.
+func (s *ChromemStore) Initialize() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Register sqlite-vec extension
-	sqlite_vec.Auto()
+	want := strconv.Itoa(s.dimension)
+	dimFile := filepath.Join(s.dir, dimFileName)
 
-	db, err := sql.Open("sqlite3", s.path)
+	// Read the stored dimension (if any).
+	storedDim := ""
+	if data, err := os.ReadFile(dimFile); err == nil {
+		storedDim = strings.TrimSpace(string(data))
+	}
+
+	db, err := chromem.NewPersistentDB(s.dir, false)
 	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
+		return fmt.Errorf("failed to open chromem db: %w", err)
 	}
 	s.db = db
 
-	// Create metadata table for storing configuration like dimension
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS metadata (
-			key TEXT PRIMARY KEY,
-			value TEXT NOT NULL
-		)
-	`)
-	if err != nil {
-		return fmt.Errorf("failed to create metadata table: %w", err)
-	}
-
-	// Create documents table
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS documents (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			path TEXT UNIQUE NOT NULL,
-			title TEXT NOT NULL,
-			content_hash TEXT NOT NULL,
-			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		)
-	`)
-	if err != nil {
-		return fmt.Errorf("failed to create documents table: %w", err)
-	}
-
-	// Create index on path
-	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_documents_path ON documents(path)`)
-	if err != nil {
-		return fmt.Errorf("failed to create path index: %w", err)
-	}
-
-	// Create virtual table for vector search
-	_, err = db.Exec(fmt.Sprintf(`
-		CREATE VIRTUAL TABLE IF NOT EXISTS chunks USING vec0 (
-			embedding float[%d],
-			doc_id INTEGER,
-			chunk_index INTEGER,
-			chunk_text TEXT,
-			section_title TEXT
-		)
-	`, s.dimension))
-	if err != nil {
-		return fmt.Errorf("failed to create chunks virtual table: %w", err)
-	}
-
-	return nil
-}
-
-// Close closes the database connection
-func (s *SQLiteStore) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.db != nil {
-		return s.db.Close()
-	}
-	return nil
-}
-
-// UpsertDocument inserts or updates a document record
-func (s *SQLiteStore) UpsertDocument(path, title, contentHash string) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	result, err := s.db.Exec(`
-		INSERT INTO documents (path, title, content_hash, updated_at)
-		VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(path) DO UPDATE SET
-			title = excluded.title,
-			content_hash = excluded.content_hash,
-			updated_at = CURRENT_TIMESTAMP
-	`, path, title, contentHash)
-	if err != nil {
-		return 0, fmt.Errorf("failed to upsert document: %w", err)
-	}
-
-	id, err := result.LastInsertId()
-	if err != nil {
-		// If LastInsertId fails, query for the ID
-		var docID int64
-		err = s.db.QueryRow("SELECT id FROM documents WHERE path = ?", path).Scan(&docID)
-		if err != nil {
-			return 0, fmt.Errorf("failed to get document id: %w", err)
-		}
-		return docID, nil
-	}
-
-	return id, nil
-}
-
-// GetDocument retrieves a document by path
-func (s *SQLiteStore) GetDocument(path string) (*DocumentRecord, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	var doc DocumentRecord
-	err := s.db.QueryRow(`
-		SELECT id, path, title, content_hash, updated_at
-		FROM documents WHERE path = ?
-	`, path).Scan(&doc.ID, &doc.Path, &doc.Title, &doc.ContentHash, &doc.UpdatedAt)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to get document: %w", err)
-	}
-
-	return &doc, nil
-}
-
-// DeleteDocument removes a document and its chunks
-func (s *SQLiteStore) DeleteDocument(path string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	// Get document ID
-	var docID int64
-	err := s.db.QueryRow("SELECT id FROM documents WHERE path = ?", path).Scan(&docID)
-	if err == sql.ErrNoRows {
+	coll := db.GetCollection(collectionName, noopEmbed)
+	if coll != nil && storedDim == want {
+		// Dimension unchanged: reuse existing collection.
+		s.collection = coll
 		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("failed to get document id: %w", err)
-	}
-
-	// Delete chunks
-	_, err = s.db.Exec("DELETE FROM chunks WHERE doc_id = ?", docID)
-	if err != nil {
-		return fmt.Errorf("failed to delete chunks: %w", err)
-	}
-
-	// Delete document
-	_, err = s.db.Exec("DELETE FROM documents WHERE id = ?", docID)
-	if err != nil {
-		return fmt.Errorf("failed to delete document: %w", err)
-	}
-
-	return nil
-}
-
-// InsertChunks inserts chunks for a document (deletes existing first)
-func (s *SQLiteStore) InsertChunks(docID int64, chunks []Chunk) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	// Delete existing chunks for this document
-	_, err := s.db.Exec("DELETE FROM chunks WHERE doc_id = ?", docID)
-	if err != nil {
-		return fmt.Errorf("failed to delete existing chunks: %w", err)
-	}
-
-	// Insert new chunks
-	stmt, err := s.db.Prepare(`
-		INSERT INTO chunks (embedding, doc_id, chunk_index, chunk_text, section_title)
-		VALUES (?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return fmt.Errorf("failed to prepare insert statement: %w", err)
-	}
-	defer stmt.Close()
-
-	for _, chunk := range chunks {
-		// Convert embedding to blob format for sqlite-vec
-		embeddingBlob := float32SliceToBlob(chunk.Embedding)
-		_, err = stmt.Exec(embeddingBlob, docID, chunk.ChunkIndex, chunk.ChunkText, chunk.SectionTitle)
-		if err != nil {
-			return fmt.Errorf("failed to insert chunk: %w", err)
+	if coll != nil {
+		// Dimension changed (or unknown): wipe and recreate.
+		log.Printf("Embedding dimension changed to %d, re-indexing all documents...", s.dimension)
+		if err := db.DeleteCollection(collectionName); err != nil {
+			return fmt.Errorf("failed to delete stale collection: %w", err)
 		}
 	}
 
+	// Persist the dimension BEFORE creating the collection so that a crash
+	// between the two steps cannot leave a valid collection paired with a
+	// missing/stale dim file (which would cause the collection to be wiped
+	// on the next open).
+	if err := os.WriteFile(dimFile, []byte(want), 0o600); err != nil {
+		return fmt.Errorf("failed to write dimension file: %w", err)
+	}
+
+	coll, err = db.CreateCollection(collectionName, nil, noopEmbed)
+	if err != nil {
+		return fmt.Errorf("failed to create collection: %w", err)
+	}
+	s.collection = coll
 	return nil
 }
 
-// Search performs semantic similarity search
-func (s *SQLiteStore) Search(queryEmbedding []float32, limit int) ([]SearchResult, error) {
+// Close releases resources. chromem persists on write, so there is nothing to flush.
+func (s *ChromemStore) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db = nil
+	s.collection = nil
+	return nil
+}
+
+// UpsertDocument records the document-level fields to be stamped onto its chunks.
+func (s *ChromemStore) UpsertDocument(path, title, contentHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pending[path] = docMeta{title: title, contentHash: contentHash}
+	return nil
+}
+
+// GetDocument retrieves a document record by path, or (nil, nil) if absent.
+func (s *ChromemStore) GetDocument(path string) (*DocumentRecord, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	queryBlob := float32SliceToBlob(queryEmbedding)
+	doc, err := s.collection.GetByID(context.Background(), chunkID(path, 0))
+	if err != nil {
+		return nil, nil // chromem only errors here when the ID is absent
+	}
+	return &DocumentRecord{
+		Path:        path,
+		Title:       doc.Metadata[metaTitle],
+		ContentHash: doc.Metadata[metaContentHash],
+	}, nil
+}
 
-	// sqlite-vec requires k = ? for KNN queries
-	rows, err := s.db.Query(`
-		SELECT
-			c.rowid,
-			c.doc_id,
-			c.chunk_index,
-			c.chunk_text,
-			c.section_title,
-			c.distance,
-			d.id,
-			d.path,
-			d.title,
-			d.content_hash,
-			d.updated_at
-		FROM chunks c
-		JOIN documents d ON c.doc_id = d.id
-		WHERE c.embedding MATCH ? AND k = ?
-		ORDER BY c.distance
-	`, queryBlob, limit)
+// DeleteDocument removes all chunks for a path.
+func (s *ChromemStore) DeleteDocument(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deleteByPathLocked(path)
+}
+
+func (s *ChromemStore) deleteByPathLocked(path string) error {
+	err := s.collection.Delete(context.Background(), map[string]string{metaPath: path}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to delete chunks for %q: %w", path, err)
+	}
+	return nil
+}
+
+// InsertChunks replaces all chunks for a path with the given chunks.
+func (s *ChromemStore) InsertChunks(path string, chunks []Chunk) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.deleteByPathLocked(path); err != nil {
+		return err
+	}
+
+	meta := s.pending[path]
+	docs := make([]chromem.Document, 0, len(chunks))
+	for _, c := range chunks {
+		docs = append(docs, chromem.Document{
+			ID:        chunkID(path, c.ChunkIndex),
+			Content:   c.ChunkText,
+			Embedding: c.Embedding,
+			Metadata: map[string]string{
+				metaPath:         path,
+				metaTitle:        meta.title,
+				metaContentHash:  meta.contentHash,
+				metaChunkIndex:   strconv.Itoa(c.ChunkIndex),
+				metaSectionTitle: c.SectionTitle,
+			},
+		})
+	}
+	if len(docs) == 0 {
+		delete(s.pending, path)
+		return nil
+	}
+	if err := s.collection.AddDocuments(context.Background(), docs, 1); err != nil {
+		return fmt.Errorf("failed to add chunks for %q: %w", path, err)
+	}
+	delete(s.pending, path)
+	return nil
+}
+
+// Search performs semantic similarity search, returning best-first results.
+func (s *ChromemStore) Search(queryEmbedding []float32, limit int) ([]SearchResult, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	count := s.collection.Count()
+	if count == 0 {
+		return nil, nil
+	}
+	if limit > count {
+		limit = count
+	}
+
+	res, err := s.collection.QueryEmbedding(context.Background(), queryEmbedding, limit, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to search: %w", err)
 	}
-	defer rows.Close()
 
-	var results []SearchResult
-	for rows.Next() {
-		var result SearchResult
-		err := rows.Scan(
-			&result.Chunk.ID,
-			&result.Chunk.DocID,
-			&result.Chunk.ChunkIndex,
-			&result.Chunk.ChunkText,
-			&result.Chunk.SectionTitle,
-			&result.Score,
-			&result.Document.ID,
-			&result.Document.Path,
-			&result.Document.Title,
-			&result.Document.ContentHash,
-			&result.Document.UpdatedAt,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan result: %w", err)
-		}
-		results = append(results, result)
+	out := make([]SearchResult, 0, len(res))
+	for _, r := range res {
+		out = append(out, resultFrom(r))
 	}
-
-	return results, nil
+	return out, nil
 }
 
-// GetChunksByDocument retrieves all chunks for a document
-func (s *SQLiteStore) GetChunksByDocument(docID int64) ([]Chunk, error) {
+// GetChunksByDocument retrieves all chunks for a path, ordered by chunk index.
+func (s *ChromemStore) GetChunksByDocument(path string) ([]Chunk, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	rows, err := s.db.Query(`
-		SELECT rowid, doc_id, chunk_index, chunk_text, section_title
-		FROM chunks
-		WHERE doc_id = ?
-		ORDER BY chunk_index
-	`, docID)
+	all, err := s.queryAllLocked(map[string]string{metaPath: path})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get chunks: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
-
-	var chunks []Chunk
-	for rows.Next() {
-		var chunk Chunk
-		err := rows.Scan(&chunk.ID, &chunk.DocID, &chunk.ChunkIndex, &chunk.ChunkText, &chunk.SectionTitle)
-		if err != nil {
-			return nil, fmt.Errorf("failed to scan chunk: %w", err)
-		}
-		chunks = append(chunks, chunk)
+	chunks := make([]Chunk, 0, len(all))
+	for _, r := range all {
+		idx, _ := strconv.Atoi(r.Metadata[metaChunkIndex])
+		chunks = append(chunks, Chunk{
+			ChunkIndex:   idx,
+			ChunkText:    r.Content,
+			SectionTitle: r.Metadata[metaSectionTitle],
+			Embedding:    r.Embedding,
+		})
 	}
-
+	sort.Slice(chunks, func(i, j int) bool { return chunks[i].ChunkIndex < chunks[j].ChunkIndex })
 	return chunks, nil
 }
 
-// NeedsUpdate checks if document needs re-embedding based on content hash
-func (s *SQLiteStore) NeedsUpdate(path, contentHash string) (bool, error) {
+// GetAllDocumentEmbeddings returns a mean-pooled embedding per document path.
+func (s *ChromemStore) GetAllDocumentEmbeddings() (map[string][]float32, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	var existingHash string
-	err := s.db.QueryRow("SELECT content_hash FROM documents WHERE path = ?", path).Scan(&existingHash)
-	if err == sql.ErrNoRows {
-		return true, nil
-	}
+	all, err := s.queryAllLocked(nil)
 	if err != nil {
-		return false, fmt.Errorf("failed to check content hash: %w", err)
+		return nil, err
 	}
 
-	return existingHash != contentHash, nil
+	sums := make(map[string][]float64)
+	counts := make(map[string]int)
+	for _, r := range all {
+		path := r.Metadata[metaPath]
+		vec := r.Embedding
+		if len(vec) == 0 {
+			continue
+		}
+		acc, ok := sums[path]
+		if !ok {
+			acc = make([]float64, len(vec))
+			sums[path] = acc
+		}
+		if len(acc) != len(vec) {
+			continue
+		}
+		for i, v := range vec {
+			acc[i] += float64(v)
+		}
+		counts[path]++
+	}
+
+	result := make(map[string][]float32, len(sums))
+	for path, acc := range sums {
+		n := counts[path]
+		if n == 0 {
+			continue
+		}
+		mean := make([]float32, len(acc))
+		for i, v := range acc {
+			mean[i] = float32(v / float64(n))
+		}
+		result[path] = mean
+	}
+	return result, nil
 }
 
-// float32SliceToBlob converts a float32 slice to a byte slice for sqlite-vec
-func float32SliceToBlob(vec []float32) []byte {
-	blob := make([]byte, len(vec)*4)
-	for i, v := range vec {
-		bits := *(*uint32)(unsafe.Pointer(&v))
-		// Little-endian encoding
-		blob[i*4] = byte(bits)
-		blob[i*4+1] = byte(bits >> 8)
-		blob[i*4+2] = byte(bits >> 16)
-		blob[i*4+3] = byte(bits >> 24)
+// GetAllChunkEmbeddings returns every chunk's section title and embedding,
+// grouped by document path and ordered by chunk index.
+func (s *ChromemStore) GetAllChunkEmbeddings() (map[string][]ChunkEmbedding, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	all, err := s.queryAllLocked(nil)
+	if err != nil {
+		return nil, err
 	}
-	return blob
+
+	type indexed struct {
+		idx int
+		ce  ChunkEmbedding
+	}
+	tmp := make(map[string][]indexed)
+	for _, r := range all {
+		if len(r.Embedding) == 0 {
+			continue
+		}
+		path := r.Metadata[metaPath]
+		idx, _ := strconv.Atoi(r.Metadata[metaChunkIndex])
+		tmp[path] = append(tmp[path], indexed{
+			idx: idx,
+			ce:  ChunkEmbedding{Section: r.Metadata[metaSectionTitle], Embedding: r.Embedding},
+		})
+	}
+
+	result := make(map[string][]ChunkEmbedding, len(tmp))
+	for path, items := range tmp {
+		sort.Slice(items, func(i, j int) bool { return items[i].idx < items[j].idx })
+		ces := make([]ChunkEmbedding, len(items))
+		for i, it := range items {
+			ces[i] = it.ce
+		}
+		result[path] = ces
+	}
+	return result, nil
+}
+
+// NeedsUpdate reports whether a path must be re-embedded.
+func (s *ChromemStore) NeedsUpdate(path, contentHash string) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	doc, err := s.collection.GetByID(context.Background(), chunkID(path, 0))
+	if err != nil {
+		return true, nil // chromem only errors here when the ID is absent
+	}
+	return doc.Metadata[metaContentHash] != contentHash, nil
+}
+
+// queryAllLocked returns every document matching where (nil = all) using a
+// synthetic probe vector. Caller must hold at least a read lock.
+func (s *ChromemStore) queryAllLocked(where map[string]string) ([]chromem.Result, error) {
+	count := s.collection.Count()
+	if count == 0 {
+		return nil, nil
+	}
+	probe := make([]float32, s.dimension)
+	probe[0] = 1
+	// Passing the total count as nResults is safe even with a where filter:
+	// chromem validates nResults against the total document count (pre-filter),
+	// then trims the result to the number of matching documents. The probe
+	// direction is irrelevant because we request every matching document and
+	// callers re-sort by chunk index.
+	res, err := s.collection.QueryEmbedding(context.Background(), probe, count, where, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to enumerate collection: %w", err)
+	}
+	return res, nil
+}
+
+func resultFrom(r chromem.Result) SearchResult {
+	idx, _ := strconv.Atoi(r.Metadata[metaChunkIndex])
+	return SearchResult{
+		Chunk: Chunk{
+			ChunkIndex:   idx,
+			ChunkText:    r.Content,
+			SectionTitle: r.Metadata[metaSectionTitle],
+			Embedding:    r.Embedding,
+		},
+		Document: DocumentRecord{
+			Path:        r.Metadata[metaPath],
+			Title:       r.Metadata[metaTitle],
+			ContentHash: r.Metadata[metaContentHash],
+		},
+		Score: r.Similarity,
+	}
+}
+
+func chunkID(path string, index int) string {
+	return path + "#" + strconv.Itoa(index)
 }

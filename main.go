@@ -102,6 +102,41 @@ func main() {
 		return
 	}
 
+	// Build knowledge graph (web mode only — reached after MCP mode returns early).
+	if app.Config.Graph.Enabled {
+		var docEmb map[string][]float32
+		if embedManager != nil && embedManager.IsEnabled() {
+			var err error
+			docEmb, err = embedManager.GetDocumentEmbeddings()
+			if err != nil {
+				log.Printf("Warning: failed to load document embeddings for graph: %v", err)
+			}
+		}
+		g := BuildGraph(app.Documents, docEmb, app.Config.Graph)
+
+		// Attach section-level evidence to similarity edges (which section of
+		// each document is actually responsible for the connection).
+		if embedManager != nil && embedManager.IsEnabled() {
+			chunks, err := embedManager.GetChunkEmbeddings()
+			if err != nil {
+				log.Printf("Warning: failed to load chunk embeddings for graph evidence: %v", err)
+			} else {
+				cv := make(map[string][]ChunkVec, len(chunks))
+				for path, list := range chunks {
+					vs := make([]ChunkVec, len(list))
+					for i, c := range list {
+						vs[i] = ChunkVec{Section: c.Section, Embedding: c.Embedding}
+					}
+					cv[path] = vs
+				}
+				enrichSimilarEdges(g.Edges, cv, 3)
+			}
+		}
+
+		app.Graph = &g
+		log.Printf("Knowledge graph built: %d nodes, %d edges", len(g.Nodes), len(g.Edges))
+	}
+
 	// Normal mode - start HTTP server
 	if err := app.Start(); err != nil {
 		log.Fatalf("Failed to start server: %v", err)

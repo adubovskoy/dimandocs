@@ -25,10 +25,15 @@
     "provider": "openai",
     "model": "text-embedding-3-large",
     "api_key": "${OPENAI_API_KEY}",
-    "db_path": "embeddings.db"
+    "db_path": "embeddings-db"
   },
   "mcp": {
     "enabled": true,
     "transport": "stdio"
+  },
+  "graph": {
+    "enabled": true,
+    "similarity_threshold": 0.35,
+    "max_edges_per_node": 5
   }
 }

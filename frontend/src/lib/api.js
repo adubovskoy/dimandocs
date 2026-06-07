@@ -27,6 +27,14 @@ export async function search(query) {
   return response.json()
 }
 
+export async function getGraph() {
+  const response = await fetch(`${BASE_URL}/api/graph`)
+  if (!response.ok) {
+    throw new Error(`Failed to fetch graph: ${response.statusText}`)
+  }
+  return response.json()
+}
+
 export function debounce(fn, delay) {
   let timeoutId
   return function (...args) {
