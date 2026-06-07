@@ -20,6 +20,14 @@ func (a *App) LoadConfig(configFile string) error {
 		return fmt.Errorf("failed to read config file: %w", err)
 	}
 
+	// Graph defaults (applied before unmarshal so omitted keys keep these values;
+	// keys present in JSON override field-by-field).
+	a.Config.Graph = GraphConfig{
+		Enabled:             true,
+		SimilarityThreshold: 0.35,
+		MaxEdgesPerNode:     5,
+	}
+
 	if err := json.Unmarshal(data, &a.Config); err != nil {
 		return fmt.Errorf("failed to parse config file: %w", err)
 	}

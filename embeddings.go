@@ -198,6 +198,24 @@ func (m *EmbeddingManager) GetEmbedService() embedding.Service {
 	return m.embed
 }
 
+// GetDocumentEmbeddings returns a mean-pooled embedding per document path,
+// or nil when embeddings are disabled.
+func (m *EmbeddingManager) GetDocumentEmbeddings() (map[string][]float32, error) {
+	if !m.enabled {
+		return nil, nil
+	}
+	return m.store.GetAllDocumentEmbeddings()
+}
+
+// GetChunkEmbeddings returns every chunk's section and embedding per document
+// path, or nil when embeddings are disabled.
+func (m *EmbeddingManager) GetChunkEmbeddings() (map[string][]vector.ChunkEmbedding, error) {
+	if !m.enabled {
+		return nil, nil
+	}
+	return m.store.GetAllChunkEmbeddings()
+}
+
 // AppDocumentProvider implements mcp.DocumentProvider for App
 type AppDocumentProvider struct {
 	app *App

@@ -68,6 +68,12 @@ type Store interface {
 	// GetChunksByDocument retrieves all chunks for a document
 	GetChunksByDocument(docID int64) ([]Chunk, error)
 
+	// GetAllDocumentEmbeddings returns a mean-pooled embedding per document path
+	GetAllDocumentEmbeddings() (map[string][]float32, error)
+
+	// GetAllChunkEmbeddings returns every chunk's section and embedding per document path
+	GetAllChunkEmbeddings() (map[string][]ChunkEmbedding, error)
+
 	// NeedsUpdate checks if document needs re-embedding based on content hash
 	NeedsUpdate(path, contentHash string) (bool, error)
 }
@@ -429,6 +435,121 @@ func (s *SQLiteStore) NeedsUpdate(path, contentHash string) (bool, error) {
 	}
 
 	return existingHash != contentHash, nil
+}
+
+// blobToFloat32Slice decodes a little-endian float32 byte blob (the inverse of
+// float32SliceToBlob).
+func blobToFloat32Slice(blob []byte) []float32 {
+	n := len(blob) / 4
+	out := make([]float32, n)
+	for i := 0; i < n; i++ {
+		bits := uint32(blob[i*4]) | uint32(blob[i*4+1])<<8 | uint32(blob[i*4+2])<<16 | uint32(blob[i*4+3])<<24
+		out[i] = *(*float32)(unsafe.Pointer(&bits))
+	}
+	return out
+}
+
+// GetAllDocumentEmbeddings returns a mean-pooled embedding per document, keyed
+// by document path. Documents with no chunks are absent from the map.
+func (s *SQLiteStore) GetAllDocumentEmbeddings() (map[string][]float32, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	rows, err := s.db.Query(`
+		SELECT d.path, c.embedding
+		FROM chunks c
+		JOIN documents d ON c.doc_id = d.id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query embeddings: %w", err)
+	}
+	defer rows.Close()
+
+	sums := make(map[string][]float64)
+	counts := make(map[string]int)
+	for rows.Next() {
+		var path string
+		var blob []byte
+		if err := rows.Scan(&path, &blob); err != nil {
+			return nil, fmt.Errorf("failed to scan embedding: %w", err)
+		}
+		vec := blobToFloat32Slice(blob)
+		if len(vec) == 0 {
+			continue
+		}
+		acc, ok := sums[path]
+		if !ok {
+			acc = make([]float64, len(vec))
+			sums[path] = acc
+		}
+		if len(acc) != len(vec) {
+			continue
+		}
+		for i, v := range vec {
+			acc[i] += float64(v)
+		}
+		counts[path]++
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("row iteration error: %w", err)
+	}
+
+	result := make(map[string][]float32, len(sums))
+	for path, acc := range sums {
+		n := counts[path]
+		if n == 0 {
+			continue
+		}
+		mean := make([]float32, len(acc))
+		for i, v := range acc {
+			mean[i] = float32(v / float64(n))
+		}
+		result[path] = mean
+	}
+	return result, nil
+}
+
+// ChunkEmbedding is a single chunk's section title and embedding vector.
+type ChunkEmbedding struct {
+	Section   string
+	Embedding []float32
+}
+
+// GetAllChunkEmbeddings returns every chunk's section title and embedding,
+// grouped by document path. Used to compute section-level evidence behind
+// similarity edges. Chunks with empty embeddings are skipped.
+func (s *SQLiteStore) GetAllChunkEmbeddings() (map[string][]ChunkEmbedding, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	rows, err := s.db.Query(`
+		SELECT d.path, c.section_title, c.embedding
+		FROM chunks c
+		JOIN documents d ON c.doc_id = d.id
+		ORDER BY d.path, c.chunk_index
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query chunk embeddings: %w", err)
+	}
+	defer rows.Close()
+
+	result := make(map[string][]ChunkEmbedding)
+	for rows.Next() {
+		var path, section string
+		var blob []byte
+		if err := rows.Scan(&path, &section, &blob); err != nil {
+			return nil, fmt.Errorf("failed to scan chunk embedding: %w", err)
+		}
+		vec := blobToFloat32Slice(blob)
+		if len(vec) == 0 {
+			continue
+		}
+		result[path] = append(result[path], ChunkEmbedding{Section: section, Embedding: vec})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("row iteration error: %w", err)
+	}
+	return result, nil
 }
 
 // float32SliceToBlob converts a float32 slice to a byte slice for sqlite-vec

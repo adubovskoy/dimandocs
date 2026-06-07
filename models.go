@@ -28,6 +28,13 @@ type MCPConfig struct {
 	Port      int    `json:"port,omitempty"`
 }
 
+// GraphConfig represents knowledge graph configuration
+type GraphConfig struct {
+	Enabled             bool    `json:"enabled"`
+	SimilarityThreshold float64 `json:"similarity_threshold"`
+	MaxEdgesPerNode     int     `json:"max_edges_per_node"`
+}
+
 // Config represents the application configuration
 type Config struct {
 	Directories    []DirectoryConfig `json:"directories"`
@@ -36,6 +43,7 @@ type Config struct {
 	IgnorePatterns []string          `json:"ignore_patterns"`
 	Embeddings     EmbeddingsConfig  `json:"embeddings,omitempty"`
 	MCP            MCPConfig         `json:"mcp,omitempty"`
+	Graph          GraphConfig       `json:"graph,omitempty"`
 }
 
 // Document represents a parsed markdown document
@@ -65,6 +73,7 @@ type App struct {
 	FileRegexes      map[string]*regexp.Regexp
 	WorkingDir       string
 	EmbeddingManager *EmbeddingManager // Optional, for vector search
+	Graph            *Graph            // Cached knowledge graph (built at startup)
 }
 
 // IndexData represents data for the API index response

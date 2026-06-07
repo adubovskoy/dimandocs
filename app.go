@@ -218,6 +218,7 @@ func (a *App) SetupRoutes() {
 	http.HandleFunc("/api/index", a.handleAPIIndex)
 	http.HandleFunc("/api/doc/", a.handleAPIDocument)
 	http.HandleFunc("/api/search", a.handleSearch)
+	http.HandleFunc("/api/graph", a.handleGraph)
 
 	// Static files and SPA fallback
 	http.HandleFunc("/", a.handleSPA)
@@ -381,6 +382,36 @@ func (a *App) textSearch(query string) []SearchResultJSON {
 	}
 
 	return results
+}
+
+// handleGraph returns the cached knowledge graph as JSON.
+func (a *App) handleGraph(w http.ResponseWriter, r *http.Request) {
+	similarityEnabled := a.EmbeddingManager != nil && a.EmbeddingManager.IsEnabled() && a.Config.Graph.Enabled
+
+	nodes := []GraphNode{}
+	edges := []GraphEdge{}
+	if a.Graph != nil {
+		if a.Graph.Nodes != nil {
+			nodes = a.Graph.Nodes
+		}
+		if a.Graph.Edges != nil {
+			edges = a.Graph.Edges
+		}
+	}
+
+	resp := struct {
+		Nodes []GraphNode `json:"nodes"`
+		Edges []GraphEdge `json:"edges"`
+		Meta  struct {
+			SimilarityEnabled bool `json:"similarityEnabled"`
+		} `json:"meta"`
+	}{Nodes: nodes, Edges: edges}
+	resp.Meta.SimilarityEnabled = similarityEnabled
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, fmt.Sprintf("Failed to encode response: %v", err), http.StatusInternalServerError)
+	}
 }
 
 // handleSPA serves the frontend SPA

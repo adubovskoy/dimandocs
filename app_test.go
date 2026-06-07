@@ -1,0 +1,64 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestHandleGraphReturnsJSON(t *testing.T) {
+	a := &App{
+		Graph: &Graph{
+			Nodes: []GraphNode{{ID: "a.md", Title: "A", RelPath: "a.md", Group: "G", Degree: 1}},
+			Edges: []GraphEdge{{Source: "a.md", Target: "b.md", Type: "link", Weight: 1.0}},
+		},
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/graph", nil)
+	a.handleGraph(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var resp struct {
+		Nodes []GraphNode `json:"nodes"`
+		Edges []GraphEdge `json:"edges"`
+		Meta  struct {
+			SimilarityEnabled bool `json:"similarityEnabled"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v body=%s", err, rec.Body.String())
+	}
+	if len(resp.Nodes) != 1 || len(resp.Edges) != 1 {
+		t.Errorf("nodes=%d edges=%d, want 1/1", len(resp.Nodes), len(resp.Edges))
+	}
+	if resp.Meta.SimilarityEnabled {
+		t.Errorf("similarityEnabled = true, want false (no embedding manager)")
+	}
+}
+
+func TestHandleGraphNilGraph(t *testing.T) {
+	a := &App{}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/graph", nil)
+	a.handleGraph(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var resp struct {
+		Nodes []GraphNode `json:"nodes"`
+		Edges []GraphEdge `json:"edges"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.Nodes == nil || resp.Edges == nil {
+		t.Errorf("nodes/edges must be non-null arrays, got nodes=%v edges=%v", resp.Nodes, resp.Edges)
+	}
+	if len(resp.Nodes) != 0 || len(resp.Edges) != 0 {
+		t.Errorf("expected empty arrays, got %d/%d", len(resp.Nodes), len(resp.Edges))
+	}
+}

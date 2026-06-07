@@ -1,6 +1,7 @@
 <script>
   import Index from './routes/Index.svelte'
   import Document from './routes/Document.svelte'
+  import Graph from './routes/Graph.svelte'
 
   let currentPath = $state(window.location.pathname)
 
@@ -30,6 +31,9 @@
     if (currentPath.startsWith('/doc/')) {
       return { type: 'document', path: currentPath.slice(5) }
     }
+    if (currentPath === '/graph') {
+      return { type: 'graph' }
+    }
     return { type: 'index' }
   })
 </script>
@@ -39,5 +43,7 @@
     <Index />
   {:else if route.type === 'document'}
     <Document path={route.path} />
+  {:else if route.type === 'graph'}
+    <Graph />
   {/if}
 </div>
