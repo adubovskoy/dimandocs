@@ -39,7 +39,7 @@ func (a *App) LoadConfig(configFile string) error {
 
 	// Set defaults for embeddings
 	if a.Config.Embeddings.DBPath == "" {
-		a.Config.Embeddings.DBPath = "embeddings.db"
+		a.Config.Embeddings.DBPath = "embeddings-db"
 	}
 	if a.Config.Embeddings.Provider == "" {
 		a.Config.Embeddings.Provider = "openai"

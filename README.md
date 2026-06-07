@@ -30,8 +30,7 @@ Download the latest release from GitHub:
 **Available Platforms**:
 - Linux AMD64 (`dimandocs-linux-amd64`)
 - macOS Apple Silicon (`dimandocs-macos-arm64`)
-
-*Note: Windows builds are not available due to sqlite-vec CGO linking conflicts. Build from source on Windows if needed.*
+- Windows AMD64 (`dimandocs-windows-amd64.exe`)
 
 ### Option 2: Build from Source
 
@@ -138,7 +137,7 @@ Configuration for semantic search and MCP server:
 
 Optional fields:
 - `api_key` - API key (auto-detected from env if omitted)
-- `db_path` - Path to SQLite database (default: `embeddings.db`)
+- `db_path` - Path to embeddings storage directory (default: `embeddings-db`)
 
 **Supported providers:**
 
@@ -281,7 +280,7 @@ DimanDocs includes an MCP (Model Context Protocol) server that allows Claude to 
        "enabled": true,
        "provider": "ollama",
        "model": "nomic-embed-text",
-       "db_path": "embeddings.db"
+       "db_path": "embeddings-db"
      },
      "mcp": {
        "enabled": true,
