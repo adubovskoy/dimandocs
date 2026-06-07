@@ -230,6 +230,30 @@ func TestDimensionChangeWipesData(t *testing.T) {
 	}
 }
 
+func TestGetDocument(t *testing.T) {
+	s := newTestStore(t)
+	seedDoc(t, s, "a/README.md", "Alpha", "hash-a", 2)
+
+	rec, err := s.GetDocument("a/README.md")
+	if err != nil {
+		t.Fatalf("GetDocument: %v", err)
+	}
+	if rec == nil {
+		t.Fatal("GetDocument returned nil for existing doc")
+	}
+	if rec.Title != "Alpha" || rec.ContentHash != "hash-a" || rec.Path != "a/README.md" {
+		t.Errorf("got %+v, want Path=a/README.md Title=Alpha ContentHash=hash-a", rec)
+	}
+
+	missing, err := s.GetDocument("nope.md")
+	if err != nil {
+		t.Fatalf("GetDocument(missing): %v", err)
+	}
+	if missing != nil {
+		t.Errorf("expected nil for missing doc, got %+v", missing)
+	}
+}
+
 func TestPersistenceAcrossReopen(t *testing.T) {
 	dir := t.TempDir()
 	s := NewChromemStore(dir)

@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	chromem "github.com/philippgille/chromem-go"
 )
@@ -41,7 +40,6 @@ type DocumentRecord struct {
 	Path        string
 	Title       string
 	ContentHash string
-	UpdatedAt   time.Time
 }
 
 // SearchResult represents a search result with similarity score.
@@ -108,6 +106,9 @@ func NewChromemStore(dir string) *ChromemStore {
 func (s *ChromemStore) SetDimension(dim int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.collection != nil {
+		return fmt.Errorf("SetDimension must be called before Initialize")
+	}
 	s.dimension = dim
 	return nil
 }
@@ -147,16 +148,19 @@ func (s *ChromemStore) Initialize() error {
 		}
 	}
 
+	// Persist the dimension BEFORE creating the collection so that a crash
+	// between the two steps cannot leave a valid collection paired with a
+	// missing/stale dim file (which would cause the collection to be wiped
+	// on the next open).
+	if err := os.WriteFile(dimFile, []byte(want), 0o600); err != nil {
+		return fmt.Errorf("failed to write dimension file: %w", err)
+	}
+
 	coll, err = db.CreateCollection(collectionName, nil, noopEmbed)
 	if err != nil {
 		return fmt.Errorf("failed to create collection: %w", err)
 	}
 	s.collection = coll
-
-	// Persist the dimension so we can detect changes on the next open.
-	if err := os.WriteFile(dimFile, []byte(want), 0o600); err != nil {
-		return fmt.Errorf("failed to write dimension file: %w", err)
-	}
 	return nil
 }
 
@@ -184,7 +188,7 @@ func (s *ChromemStore) GetDocument(path string) (*DocumentRecord, error) {
 
 	doc, err := s.collection.GetByID(context.Background(), chunkID(path, 0))
 	if err != nil {
-		return nil, nil // not found
+		return nil, nil // chromem only errors here when the ID is absent
 	}
 	return &DocumentRecord{
 		Path:        path,
@@ -234,11 +238,13 @@ func (s *ChromemStore) InsertChunks(path string, chunks []Chunk) error {
 		})
 	}
 	if len(docs) == 0 {
+		delete(s.pending, path)
 		return nil
 	}
 	if err := s.collection.AddDocuments(context.Background(), docs, 1); err != nil {
 		return fmt.Errorf("failed to add chunks for %q: %w", path, err)
 	}
+	delete(s.pending, path)
 	return nil
 }
 
@@ -384,7 +390,7 @@ func (s *ChromemStore) NeedsUpdate(path, contentHash string) (bool, error) {
 
 	doc, err := s.collection.GetByID(context.Background(), chunkID(path, 0))
 	if err != nil {
-		return true, nil // not found -> needs indexing
+		return true, nil // chromem only errors here when the ID is absent
 	}
 	return doc.Metadata[metaContentHash] != contentHash, nil
 }
