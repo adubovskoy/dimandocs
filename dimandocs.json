@@ -30,5 +30,10 @@
   "mcp": {
     "enabled": true,
     "transport": "stdio"
+  },
+  "graph": {
+    "enabled": true,
+    "similarity_threshold": 0.35,
+    "max_edges_per_node": 5
   }
 }
