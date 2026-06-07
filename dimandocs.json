@@ -25,7 +25,7 @@
     "provider": "openai",
     "model": "text-embedding-3-large",
     "api_key": "${OPENAI_API_KEY}",
-    "db_path": "embeddings.db"
+    "db_path": "embeddings-db"
   },
   "mcp": {
     "enabled": true,
