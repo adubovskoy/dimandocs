@@ -167,7 +167,7 @@ func (s *Server) handleSearchDocs(ctx context.Context, request mcp.CallToolReque
 	// Format results
 	var output strings.Builder
 	for i, r := range results {
-		output.WriteString(fmt.Sprintf("## Result %d (score: %.4f)\n", i+1, r.Score))
+		output.WriteString(fmt.Sprintf("## Result %d (similarity: %.4f)\n", i+1, r.Score))
 		output.WriteString(fmt.Sprintf("**Document:** %s\n", r.Document.Title))
 		output.WriteString(fmt.Sprintf("**Path:** %s\n", r.Document.Path))
 		if r.Chunk.SectionTitle != "" {
