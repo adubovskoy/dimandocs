@@ -105,3 +105,17 @@
 .prose hr {
   @apply border-slate-300 dark:border-slate-700 my-8;
 }
+
+@keyframes flashHighlight {
+  0% {
+    background-color: rgba(250, 204, 21, 0.55);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.flash-highlight {
+  animation: flashHighlight 2.5s ease-out;
+  border-radius: 0.25rem;
+}
