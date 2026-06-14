@@ -282,26 +282,26 @@
                   <span class="font-medium text-slate-800 dark:text-slate-100 truncate">{c.otherTitle}</span>
                   <span class="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded {c.type === 'link' ? 'bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-200' : 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300'}">{c.type}{c.type === 'similar' ? ` ${c.weight.toFixed(2)}` : ''}</span>
                 </div>
-                {#if c.matches && c.matches.length}
-                  <ul class="mt-1 space-y-0.5">
-                    {#each c.matches as m}
-                      <li class="text-xs text-slate-500 dark:text-slate-400">
-                        <button
-                          type="button"
-                          class="w-full text-left hover:text-blue-600 dark:hover:text-blue-400"
-                          title="Jump to “{m.other}” in {c.otherTitle}"
-                          onclick={(e) => { e.stopPropagation(); openSection(c.otherId, m.otherAnchor, m.otherSnippet) }}
-                        >
-                          <span class="text-slate-700 dark:text-slate-300">{m.self}</span>
-                          <span class="text-slate-400"> → </span>
-                          <span class="text-slate-700 dark:text-slate-300">{m.other}</span>
-                          <span class="text-slate-400 tabular-nums"> · {m.score.toFixed(2)}</span>
-                        </button>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
               </button>
+              {#if c.matches && c.matches.length}
+                <ul class="mt-1 space-y-0.5">
+                  {#each c.matches as m}
+                    <li class="text-xs text-slate-500 dark:text-slate-400">
+                      <button
+                        type="button"
+                        class="w-full text-left hover:text-blue-600 dark:hover:text-blue-400"
+                        title="Jump to “{m.other}” in {c.otherTitle}"
+                        onclick={() => openSection(c.otherId, m.otherAnchor, m.otherSnippet)}
+                      >
+                        <span class="text-slate-700 dark:text-slate-300">{m.self}</span>
+                        <span class="text-slate-400"> → </span>
+                        <span class="text-slate-700 dark:text-slate-300">{m.other}</span>
+                        <span class="text-slate-400 tabular-nums"> · {m.score.toFixed(2)}</span>
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
             </li>
           {/each}
           {#if active.connections.length === 0}
