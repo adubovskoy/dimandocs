@@ -259,6 +259,8 @@
               'font-size': 13,
               color: '#f8fafc',
               'text-opacity': 1,
+              'text-wrap': 'wrap',
+              'text-max-width': 200,
               'text-valign': 'bottom',
               'text-halign': 'center',
               'text-margin-y': 4,
