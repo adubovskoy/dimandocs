@@ -32,7 +32,8 @@
 
   // Non-reactive caches for search/subgraph.
   let allNodes = []
-  let resultByPath = new Map()
+  // Reactive: the panel's "Jump to match" guard reads this in the template.
+  let resultByPath = $state(new Map())
   const layoutOpts = { name: 'fcose', animate: false, randomize: true, packComponents: true, nodeRepulsion: 9000, idealEdgeLength: 110, nodeSeparation: 130, numIter: 2500 }
 
   let makeElements = null
