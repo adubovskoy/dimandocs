@@ -104,7 +104,13 @@
     cy.elements().remove()
     cy.add(makeElements(nodes, edges))
     cy.batch(() => {
-      matched.forEach((id) => cy.getElementById(id).addClass('match'))
+      matched.forEach((id) => {
+        const node = cy.getElementById(id)
+        const r = resultByPath.get(id)
+        const score = r && typeof r.Score === 'number' ? ` · ${r.Score.toFixed(2)}` : ''
+        node.data('matchLabel', `${node.data('label')}${score}`)
+        node.addClass('match')
+      })
     })
     cy.one('layoutstop', fit)
     cy.layout(layoutOpts).run()
@@ -270,7 +276,7 @@
             style: {
               'border-width': 4,
               'border-color': '#facc15',
-              label: 'data(label)',
+              label: 'data(matchLabel)',
               'font-size': 10,
               color: '#facc15',
               'text-opacity': 1,
