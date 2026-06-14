@@ -135,10 +135,9 @@
     return nodes
   }
 
-  function flashElements(nodes) {
+  function highlightElements(nodes) {
     for (const n of nodes) {
-      n.classList.add('flash-highlight')
-      setTimeout(() => n.classList.remove('flash-highlight'), 2600)
+      n.classList.add('section-highlight')
     }
   }
 
@@ -150,22 +149,25 @@
     return candidates.find((el) => normalizeText(el.textContent).includes(needle)) || null
   }
 
-  // highlightTarget scrolls to the section anchor and flashes the matching
-  // chunk. Fallback chain: chunk snippet within the section -> the whole
-  // section block -> snippet anywhere in the doc -> nothing.
+  // highlightTarget scrolls to the section anchor and statically highlights the
+  // matching chunk. Fallback chain: chunk snippet within the section -> the
+  // whole section block -> snippet anywhere in the doc -> nothing.
   function highlightTarget(anchor, snippet) {
     if (!contentEl) return
+    // Clear any prior highlight so re-jumps don't accumulate.
+    contentEl.querySelectorAll('.section-highlight').forEach((el) => el.classList.remove('section-highlight'))
+
     const heading = anchor ? document.getElementById(anchor) : null
     const block = heading ? sectionBlock(heading) : null
 
     let scrollEl = heading
-    let flashNodes = block
+    let highlightNodes = block
 
     if (snippet) {
       const within = findSnippetElement(block || Array.from(contentEl.children), snippet)
       if (within) {
         scrollEl = within
-        flashNodes = [within]
+        highlightNodes = [within]
       }
     }
 
@@ -175,13 +177,13 @@
       const hit = findSnippetElement(all, snippet)
       if (hit) {
         scrollEl = hit
-        flashNodes = [hit]
+        highlightNodes = [hit]
       }
     }
 
     if (scrollEl) {
       scrollEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      flashElements(flashNodes && flashNodes.length ? flashNodes : [scrollEl])
+      highlightElements(highlightNodes && highlightNodes.length ? highlightNodes : [scrollEl])
     }
   }
 
