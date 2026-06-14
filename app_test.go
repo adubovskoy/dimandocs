@@ -4,8 +4,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+func TestRenderMarkdownGeneratesHeadingIDs(t *testing.T) {
+	html := renderMarkdown("# Title\n\n## Deployment Steps\n\nText.\n")
+	if !strings.Contains(html, `id="deployment-steps"`) {
+		t.Errorf("expected auto heading id, got:\n%s", html)
+	}
+}
 
 func TestHandleGraphReturnsJSON(t *testing.T) {
 	a := &App{

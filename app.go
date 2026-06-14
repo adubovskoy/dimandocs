@@ -240,6 +240,16 @@ func (a *App) handleAPIIndex(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// renderMarkdown converts markdown to HTML with auto-generated, content-derived
+// heading ids so the graph and search can deep-link to specific sections.
+func renderMarkdown(content string) string {
+	html := blackfriday.Run(
+		[]byte(content),
+		blackfriday.WithExtensions(blackfriday.CommonExtensions|blackfriday.AutoHeadingIDs),
+	)
+	return string(html)
+}
+
 // handleAPIDocument returns a single document as JSON with rendered HTML
 func (a *App) handleAPIDocument(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/doc/")
@@ -257,7 +267,7 @@ func (a *App) handleAPIDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	html := blackfriday.Run([]byte(doc.Content))
+	html := []byte(renderMarkdown(doc.Content))
 
 	data := struct {
 		Title    string `json:"Title"`
