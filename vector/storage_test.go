@@ -180,6 +180,23 @@ func TestGetAllChunkEmbeddings(t *testing.T) {
 	}
 }
 
+func TestGetAllChunkEmbeddingsIncludesText(t *testing.T) {
+	s := newTestStore(t)
+	seedDoc(t, s, "guide/intro.md", "Intro", "h1", 2)
+
+	all, err := s.GetAllChunkEmbeddings()
+	if err != nil {
+		t.Fatalf("GetAllChunkEmbeddings: %v", err)
+	}
+	ces := all["guide/intro.md"]
+	if len(ces) != 2 {
+		t.Fatalf("expected 2 chunk embeddings, got %d", len(ces))
+	}
+	if ces[0].Text != "Intro chunk A" {
+		t.Errorf("chunk 0 text = %q, want %q", ces[0].Text, "Intro chunk A")
+	}
+}
+
 func TestGetAllDocumentEmbeddings(t *testing.T) {
 	s := newTestStore(t)
 	seedDoc(t, s, "a/README.md", "Alpha", "hash-a", 2)

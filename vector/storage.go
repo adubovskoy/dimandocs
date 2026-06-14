@@ -49,9 +49,10 @@ type SearchResult struct {
 	Score    float32 // cosine similarity; higher = more similar
 }
 
-// ChunkEmbedding is a single chunk's section title and embedding vector.
+// ChunkEmbedding is a single chunk's section title, text, and embedding vector.
 type ChunkEmbedding struct {
 	Section   string
+	Text      string
 	Embedding []float32
 }
 
@@ -370,7 +371,7 @@ func (s *ChromemStore) GetAllChunkEmbeddings() (map[string][]ChunkEmbedding, err
 		idx, _ := strconv.Atoi(r.Metadata[metaChunkIndex])
 		tmp[path] = append(tmp[path], indexed{
 			idx: idx,
-			ce:  ChunkEmbedding{Section: r.Metadata[metaSectionTitle], Embedding: r.Embedding},
+			ce:  ChunkEmbedding{Section: r.Metadata[metaSectionTitle], Text: r.Content, Embedding: r.Embedding},
 		})
 	}
 
