@@ -2,6 +2,7 @@
   import Index from './routes/Index.svelte'
   import Document from './routes/Document.svelte'
   import Graph from './routes/Graph.svelte'
+  import { setNavTarget } from './lib/navTarget.js'
 
   let currentPath = $state(window.location.pathname)
 
@@ -15,10 +16,12 @@
     return () => window.removeEventListener('popstate', handleNavigation)
   })
 
-  // Navigation function for links
-  function navigate(href) {
+  // Navigation function for links. Optional target = { anchor, snippet } is
+  // stashed for the destination Document view to scroll to and highlight.
+  function navigate(href, target = null) {
+    if (target) setNavTarget(target)
     window.history.pushState({}, '', href)
-    currentPath = href
+    currentPath = href.split('#')[0]
   }
 
   // Make navigate available globally for child components
