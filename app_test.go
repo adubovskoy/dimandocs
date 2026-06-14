@@ -17,6 +17,7 @@ func TestRenderMarkdownGeneratesHeadingIDs(t *testing.T) {
 
 func TestHandleGraphReturnsJSON(t *testing.T) {
 	a := &App{
+		Config: Config{Graph: GraphConfig{SimilarityThreshold: 0.42}},
 		Graph: &Graph{
 			Nodes: []GraphNode{{ID: "a.md", Title: "A", RelPath: "a.md", Group: "G", Degree: 1}},
 			Edges: []GraphEdge{{Source: "a.md", Target: "b.md", Type: "link", Weight: 1.0}},
@@ -33,7 +34,8 @@ func TestHandleGraphReturnsJSON(t *testing.T) {
 		Nodes []GraphNode `json:"nodes"`
 		Edges []GraphEdge `json:"edges"`
 		Meta  struct {
-			SimilarityEnabled bool `json:"similarityEnabled"`
+			SimilarityEnabled   bool    `json:"similarityEnabled"`
+			SimilarityThreshold float64 `json:"similarityThreshold"`
 		} `json:"meta"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
@@ -44,6 +46,9 @@ func TestHandleGraphReturnsJSON(t *testing.T) {
 	}
 	if resp.Meta.SimilarityEnabled {
 		t.Errorf("similarityEnabled = true, want false (no embedding manager)")
+	}
+	if resp.Meta.SimilarityThreshold != 0.42 {
+		t.Errorf("similarityThreshold = %v, want 0.42", resp.Meta.SimilarityThreshold)
 	}
 }
 

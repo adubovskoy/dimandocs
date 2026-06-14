@@ -415,10 +415,12 @@ func (a *App) handleGraph(w http.ResponseWriter, r *http.Request) {
 		Nodes []GraphNode `json:"nodes"`
 		Edges []GraphEdge `json:"edges"`
 		Meta  struct {
-			SimilarityEnabled bool `json:"similarityEnabled"`
+			SimilarityEnabled   bool    `json:"similarityEnabled"`
+			SimilarityThreshold float64 `json:"similarityThreshold"`
 		} `json:"meta"`
 	}{Nodes: nodes, Edges: edges}
 	resp.Meta.SimilarityEnabled = similarityEnabled
+	resp.Meta.SimilarityThreshold = a.Config.Graph.SimilarityThreshold
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(resp); err != nil {

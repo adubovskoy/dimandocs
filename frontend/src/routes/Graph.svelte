@@ -176,6 +176,10 @@
       const nodes = Array.isArray(data?.nodes) ? data.nodes : []
       const edges = Array.isArray(data?.edges) ? data.edges : []
       meta = data?.meta ?? null
+      // Default the slider to the configured minimum similarity (dimandocs.json).
+      if (meta && typeof meta.similarityThreshold === 'number') {
+        simThreshold = meta.similarityThreshold
+      }
       nodeCount = nodes.length
       edgeCount = edges.length
       allEdges = edges
@@ -282,6 +286,7 @@
       })
 
       cy.one('layoutstop', fit)
+      applyThreshold()
 
       cy.on('mouseover', 'node', (e) => {
         if (!pinned) focus(e.target.id())
