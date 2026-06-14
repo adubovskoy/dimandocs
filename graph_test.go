@@ -320,3 +320,29 @@ func TestSnippetOf(t *testing.T) {
 		t.Errorf("snippet not bounded to 20 runes: got %d (%q)", len([]rune(got)), got)
 	}
 }
+
+func TestTopSectionMatchesCarriesAnchorsAndSnippets(t *testing.T) {
+	src := []ChunkVec{
+		{Section: "Deployment Steps", Text: "Run the deploy script. Then verify.", Embedding: []float32{1, 0}},
+	}
+	tgt := []ChunkVec{
+		{Section: "Rollback", Text: "To roll back, revert the release.", Embedding: []float32{1, 0}},
+	}
+	matches := topSectionMatches(src, tgt, 3)
+	if len(matches) != 1 {
+		t.Fatalf("expected 1 match, got %d", len(matches))
+	}
+	m := matches[0]
+	if m.SourceAnchor != "deployment-steps" {
+		t.Errorf("SourceAnchor = %q, want deployment-steps", m.SourceAnchor)
+	}
+	if m.TargetAnchor != "rollback" {
+		t.Errorf("TargetAnchor = %q, want rollback", m.TargetAnchor)
+	}
+	if m.SourceSnippet != "Run the deploy script." {
+		t.Errorf("SourceSnippet = %q", m.SourceSnippet)
+	}
+	if m.TargetSnippet != "To roll back, revert the release." {
+		t.Errorf("TargetSnippet = %q", m.TargetSnippet)
+	}
+}

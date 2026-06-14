@@ -36,17 +36,25 @@ type GraphEdge struct {
 }
 
 // SectionMatch identifies which section of the source document is most similar
-// to which section of the target document, with their cosine similarity.
+// to which section of the target document, with their cosine similarity, the
+// heading anchors to deep-link to, and a short snippet of the matching chunk on
+// each side for highlighting.
 type SectionMatch struct {
 	SourceSection string  `json:"sourceSection"`
 	TargetSection string  `json:"targetSection"`
+	SourceAnchor  string  `json:"sourceAnchor"`
+	TargetAnchor  string  `json:"targetAnchor"`
+	SourceSnippet string  `json:"sourceSnippet,omitempty"`
+	TargetSnippet string  `json:"targetSnippet,omitempty"`
 	Score         float64 `json:"score"`
 }
 
-// ChunkVec is a single document chunk's embedding plus the section it belongs
-// to. Used to compute the section-level evidence behind similarity edges.
+// ChunkVec is a single document chunk's embedding, the section it belongs to,
+// and its text. Used to compute the section-level evidence behind similarity
+// edges and to highlight the matching passage.
 type ChunkVec struct {
 	Section   string
+	Text      string
 	Embedding []float32
 }
 
@@ -304,23 +312,42 @@ func sectionLabel(s string) string {
 
 // topSectionMatches returns the top-n section pairs (by cosine similarity)
 // between the source and target chunk sets, collapsed so each (source section,
-// target section) pair appears once at its best-scoring chunk match.
+// target section) pair appears once at its best-scoring chunk match. Each match
+// carries the heading anchors and a short snippet of the best-matching chunk on
+// each side.
 func topSectionMatches(src, tgt []ChunkVec, n int) []SectionMatch {
-	type key struct{ a, b string }
-	best := make(map[key]float64)
+	type key struct{ aRaw, bRaw string }
+	type bestPair struct {
+		score      float64
+		srcSnippet string
+		tgtSnippet string
+	}
+	best := make(map[key]bestPair)
 	for _, sc := range src {
 		for _, tc := range tgt {
-			k := key{sectionLabel(sc.Section), sectionLabel(tc.Section)}
+			k := key{sc.Section, tc.Section}
 			score := cosineSimilarity(sc.Embedding, tc.Embedding)
-			if cur, ok := best[k]; !ok || score > cur {
-				best[k] = score
+			if cur, ok := best[k]; !ok || score > cur.score {
+				best[k] = bestPair{
+					score:      score,
+					srcSnippet: snippetOf(sc.Text, snippetMaxChars),
+					tgtSnippet: snippetOf(tc.Text, snippetMaxChars),
+				}
 			}
 		}
 	}
 
 	matches := make([]SectionMatch, 0, len(best))
-	for k, score := range best {
-		matches = append(matches, SectionMatch{SourceSection: k.a, TargetSection: k.b, Score: score})
+	for k, bp := range best {
+		matches = append(matches, SectionMatch{
+			SourceSection: sectionLabel(k.aRaw),
+			TargetSection: sectionLabel(k.bRaw),
+			SourceAnchor:  sectionAnchor(k.aRaw),
+			TargetAnchor:  sectionAnchor(k.bRaw),
+			SourceSnippet: bp.srcSnippet,
+			TargetSnippet: bp.tgtSnippet,
+			Score:         bp.score,
+		})
 	}
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].Score != matches[j].Score {
