@@ -240,6 +240,16 @@ func (a *App) handleAPIIndex(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// renderMarkdown converts markdown to HTML with auto-generated, content-derived
+// heading ids so the graph and search can deep-link to specific sections.
+func renderMarkdown(content string) string {
+	html := blackfriday.Run(
+		[]byte(content),
+		blackfriday.WithExtensions(blackfriday.CommonExtensions|blackfriday.AutoHeadingIDs),
+	)
+	return string(html)
+}
+
 // handleAPIDocument returns a single document as JSON with rendered HTML
 func (a *App) handleAPIDocument(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/doc/")
@@ -257,7 +267,7 @@ func (a *App) handleAPIDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	html := blackfriday.Run([]byte(doc.Content))
+	html := []byte(renderMarkdown(doc.Content))
 
 	data := struct {
 		Title    string `json:"Title"`
@@ -282,10 +292,11 @@ func (a *App) handleAPIDocument(w http.ResponseWriter, r *http.Request) {
 // SearchResult represents a search result with optional score
 type SearchResultJSON struct {
 	Document
-	Score       float32 `json:"Score,omitempty"`
-	ChunkText   string  `json:"ChunkText,omitempty"`
-	SectionTitle string `json:"SectionTitle,omitempty"`
-	IsVectorSearch bool `json:"IsVectorSearch"`
+	Score          float32 `json:"Score,omitempty"`
+	ChunkText      string  `json:"ChunkText,omitempty"`
+	SectionTitle   string  `json:"SectionTitle,omitempty"`
+	Anchor         string  `json:"Anchor,omitempty"`
+	IsVectorSearch bool    `json:"IsVectorSearch"`
 }
 
 // handleSearch handles search API requests
@@ -353,10 +364,11 @@ func (a *App) vectorSearch(query string) ([]SearchResultJSON, error) {
 		seenDocs[doc.RelPath] = true
 
 		searchResults = append(searchResults, SearchResultJSON{
-			Document:      *doc,
-			Score:         r.Score,
-			ChunkText:     r.Chunk.ChunkText,
-			SectionTitle:  r.Chunk.SectionTitle,
+			Document:       *doc,
+			Score:          r.Score,
+			ChunkText:      r.Chunk.ChunkText,
+			SectionTitle:   r.Chunk.SectionTitle,
+			Anchor:         sectionAnchor(r.Chunk.SectionTitle),
 			IsVectorSearch: true,
 		})
 	}
@@ -375,7 +387,7 @@ func (a *App) textSearch(query string) []SearchResultJSON {
 			strings.Contains(strings.ToLower(doc.Content), queryLower) ||
 			strings.Contains(strings.ToLower(doc.Overview), queryLower) {
 			results = append(results, SearchResultJSON{
-				Document:      doc,
+				Document:       doc,
 				IsVectorSearch: false,
 			})
 		}

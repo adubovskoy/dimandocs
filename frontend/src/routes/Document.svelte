@@ -1,6 +1,7 @@
 <script>
   import { getDocument } from '../lib/api.js'
   import { isDarkMode, toggleDarkMode } from '../lib/darkmode.svelte.js'
+  import { takeNavTarget } from '../lib/navTarget.js'
 
   let { path } = $props()
   let isDark = $state(isDarkMode())
@@ -30,6 +31,7 @@
     if (contentEl && data) {
       generateToc()
       setupScrollSpy()
+      applyNavTarget()
     }
   })
 
@@ -112,6 +114,88 @@
     const el = document.getElementById(id)
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
+  function normalizeText(s) {
+    return (s || '').replace(/\s+/g, ' ').trim().toLowerCase()
+  }
+
+  // sectionBlock returns the heading plus following siblings up to (but not
+  // including) the next heading of the same or higher level.
+  function sectionBlock(headingEl) {
+    const level = parseInt(headingEl.tagName.charAt(1))
+    const nodes = [headingEl]
+    let el = headingEl.nextElementSibling
+    while (el) {
+      if (/^H[1-6]$/.test(el.tagName) && parseInt(el.tagName.charAt(1)) <= level) break
+      nodes.push(el)
+      el = el.nextElementSibling
+    }
+    return nodes
+  }
+
+  function highlightElements(nodes) {
+    for (const n of nodes) {
+      n.classList.add('section-highlight')
+    }
+  }
+
+  // findSnippetElement returns the first element in `candidates` whose text
+  // contains the snippet's leading words, or null.
+  function findSnippetElement(candidates, snippet) {
+    const needle = normalizeText(snippet).slice(0, 60)
+    if (!needle) return null
+    return candidates.find((el) => normalizeText(el.textContent).includes(needle)) || null
+  }
+
+  // highlightTarget scrolls to the section anchor and statically highlights the
+  // matching chunk. Fallback chain: chunk snippet within the section -> the
+  // whole section block -> snippet anywhere in the doc -> nothing.
+  function highlightTarget(anchor, snippet) {
+    if (!contentEl) return
+    // Clear any prior highlight so re-jumps don't accumulate.
+    contentEl.querySelectorAll('.section-highlight').forEach((el) => el.classList.remove('section-highlight'))
+
+    const heading = anchor ? document.getElementById(anchor) : null
+    const block = heading ? sectionBlock(heading) : null
+
+    let scrollEl = heading
+    let highlightNodes = block
+
+    if (snippet) {
+      const within = findSnippetElement(block || Array.from(contentEl.children), snippet)
+      if (within) {
+        scrollEl = within
+        highlightNodes = [within]
+      }
+    }
+
+    // Anchor missing entirely: search the snippet across the whole document.
+    if (!scrollEl && snippet) {
+      const all = Array.from(contentEl.querySelectorAll('p, li, pre, blockquote, td, h1, h2, h3, h4, h5, h6'))
+      const hit = findSnippetElement(all, snippet)
+      if (hit) {
+        scrollEl = hit
+        highlightNodes = [hit]
+      }
+    }
+
+    if (scrollEl) {
+      scrollEl.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      highlightElements(highlightNodes && highlightNodes.length ? highlightNodes : [scrollEl])
+    }
+  }
+
+  function applyNavTarget() {
+    let target = takeNavTarget()
+    if (!target) {
+      const hash = decodeURIComponent(window.location.hash.slice(1))
+      if (hash) target = { anchor: hash, snippet: null }
+    }
+    if (target && (target.anchor || target.snippet)) {
+      // Defer one frame so layout (and TOC ids) are settled before scrolling.
+      requestAnimationFrame(() => highlightTarget(target.anchor, target.snippet))
     }
   }
 

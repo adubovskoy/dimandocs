@@ -3,6 +3,8 @@
   import cytoscape from 'cytoscape'
   import fcose from 'cytoscape-fcose'
   import { getGraph } from '../lib/api.js'
+  import { search, debounce } from '../lib/api.js'
+  import { computeSubgraph } from '../lib/subgraph.js'
 
   cytoscape.use(fcose)
 
@@ -19,10 +21,22 @@
   let pinned = $state(false)
   let simThreshold = $state(0)
 
+  let searchQuery = $state('')
+  let searchActive = $state(false)
+  let noMatches = $state(false)
+
   // Non-reactive graph data for panel lookups
   let allEdges = []
   const titleById = new Map()
   let pinnedId = null
+
+  // Non-reactive caches for search/subgraph.
+  let allNodes = []
+  // Reactive: the panel's "Jump to match" guard reads this in the template.
+  let resultByPath = $state(new Map())
+  const layoutOpts = { name: 'fcose', animate: false, randomize: true, packComponents: true, nodeRepulsion: 9000, idealEdgeLength: 110, nodeSeparation: 130, numIter: 2500 }
+
+  let makeElements = null
 
   const palette = ['#6366f1', '#22c55e', '#f59e0b', '#ef4444', '#06b6d4', '#a855f7', '#ec4899', '#84cc16']
   const truncate = (s, n = 26) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s || '')
@@ -42,6 +56,8 @@
       const matches = (e.matches || []).map((m) => ({
         self: mine ? m.sourceSection : m.targetSection,
         other: mine ? m.targetSection : m.sourceSection,
+        otherAnchor: mine ? m.targetAnchor : m.sourceAnchor,
+        otherSnippet: mine ? m.targetSnippet : m.sourceSnippet,
         score: m.score,
       }))
       out.push({
@@ -83,8 +99,75 @@
     })
   }
 
+  function rebuild(nodes, edges, matched) {
+    if (!cy || !makeElements) return
+    cy.elements().remove()
+    cy.add(makeElements(nodes, edges))
+    cy.batch(() => {
+      matched.forEach((id) => cy.getElementById(id).addClass('match'))
+    })
+    cy.one('layoutstop', fit)
+    cy.layout(layoutOpts).run()
+  }
+
+  function restoreFull() {
+    if (!cy || !makeElements) return
+    cy.elements().remove()
+    cy.add(makeElements(allNodes, allEdges))
+    cy.one('layoutstop', fit)
+    cy.layout(layoutOpts).run()
+  }
+
+  async function runSearch() {
+    const q = searchQuery.trim()
+    if (!q) {
+      clearSearch()
+      return
+    }
+    let results = []
+    try {
+      results = await search(q)
+    } catch (e) {
+      error = e.message
+      return
+    }
+    resultByPath = new Map(results.map((r) => [r.RelPath, r]))
+    const { nodes, edges, matched } = computeSubgraph(allNodes, allEdges, results.map((r) => r.RelPath))
+    noMatches = matched.size === 0
+    if (noMatches) {
+      // Keep the full graph on screen; just signal no matches.
+      return
+    }
+    pinned = false
+    pinnedId = null
+    focus(null)
+    rebuild(nodes, edges, matched)
+    searchActive = true
+  }
+
+  const debouncedSearch = debounce(runSearch, 300)
+
+  function clearSearch() {
+    searchQuery = ''
+    noMatches = false
+    if (searchActive) {
+      searchActive = false
+      resultByPath = new Map()
+      pinned = false
+      pinnedId = null
+      focus(null)
+      restoreFull()
+    }
+  }
+
   function openDoc(id) {
     if (id && window.__navigate) window.__navigate(`/doc/${id}`)
+  }
+
+  function openSection(id, anchor, snippet) {
+    if (!id || !window.__navigate) return
+    const href = anchor ? `/doc/${id}#${anchor}` : `/doc/${id}`
+    window.__navigate(href, { anchor: anchor || '', snippet: snippet || '' })
   }
 
   onMount(async () => {
@@ -96,22 +179,26 @@
       nodeCount = nodes.length
       edgeCount = edges.length
       allEdges = edges
+      allNodes = nodes
       nodes.forEach((n) => titleById.set(n.id, n.title || n.relPath))
 
       const groups = [...new Set(nodes.map((n) => n.group))]
       const colorFor = (g) => palette[Math.max(0, groups.indexOf(g)) % palette.length]
 
-      const elements = [
-        ...nodes.map((n) => {
+      const buildElements = (ns, es) => [
+        ...ns.map((n) => {
           const full = n.title || n.relPath
           return {
             data: { id: n.id, label: truncate(full), fullLabel: full, relPath: n.relPath, group: n.group, degree: n.degree, color: colorFor(n.group) },
           }
         }),
-        ...edges.map((e, i) => ({
+        ...es.map((e, i) => ({
           data: { id: `e${i}`, source: e.source, target: e.target, type: e.type, weight: e.weight },
         })),
       ]
+      // Expose for rebuilds outside onMount.
+      makeElements = buildElements
+      const elements = buildElements(nodes, edges)
 
       if (nodeCount === 0) {
         loading = false
@@ -166,6 +253,19 @@
               'z-index': 9999,
             },
           },
+          {
+            selector: 'node.match',
+            style: {
+              'border-width': 4,
+              'border-color': '#facc15',
+              label: 'data(label)',
+              'font-size': 10,
+              color: '#facc15',
+              'text-valign': 'bottom',
+              'text-halign': 'center',
+              'text-margin-y': 3,
+            },
+          },
           { selector: 'node.faded', style: { opacity: 0.2 } },
           {
             selector: 'edge[type="link"]',
@@ -178,7 +278,7 @@
           { selector: 'edge.faded', style: { opacity: 0.06 } },
           { selector: '.hidden', style: { display: 'none' } },
         ],
-        layout: { name: 'fcose', animate: false, randomize: true, packComponents: true, nodeRepulsion: 9000, idealEdgeLength: 110, nodeSeparation: 130, numIter: 2500 },
+        layout: layoutOpts,
       })
 
       cy.one('layoutstop', fit)
@@ -231,6 +331,21 @@
         <span class="tabular-nums w-8">{simThreshold.toFixed(2)}</span>
       </label>
     {/if}
+    <span class="flex items-center gap-2">
+      <input
+        type="search"
+        placeholder="Search graph…"
+        bind:value={searchQuery}
+        oninput={debouncedSearch}
+        class="px-2 py-1 rounded bg-slate-700 text-slate-100 placeholder-slate-400 text-sm w-44"
+      />
+      {#if searchActive || noMatches}
+        <button onclick={clearSearch} class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs">Clear</button>
+      {/if}
+      {#if noMatches}
+        <span class="text-amber-400 text-xs">no matches</span>
+      {/if}
+    </span>
     <span class="text-slate-500 text-xs flex items-center gap-3 ml-auto">
       <span class="flex items-center gap-1"><span class="inline-block w-4 h-0.5 bg-slate-400"></span> link</span>
       <span class="flex items-center gap-1"><span class="inline-block w-4 border-t border-dashed border-slate-500"></span> similar</span>
@@ -264,6 +379,12 @@
             {#if pinned}<span class="text-xs text-amber-600 dark:text-amber-400 shrink-0">📌 pinned</span>{/if}
           </div>
           <button onclick={() => openDoc(active.id)} class="mt-1 text-xs text-blue-600 dark:text-blue-400 hover:underline">Open document →</button>
+          {#if resultByPath.has(active.id)}
+            <button
+              onclick={() => openSection(active.id, resultByPath.get(active.id).Anchor, resultByPath.get(active.id).ChunkText)}
+              class="mt-1 ml-3 text-xs text-amber-600 dark:text-amber-400 hover:underline"
+            >Jump to match →</button>
+          {/if}
           <div class="text-xs text-slate-500 mt-0.5">{active.connections.length} connection{active.connections.length === 1 ? '' : 's'}</div>
         </div>
         <ul class="divide-y divide-slate-100 dark:divide-slate-700">
@@ -274,19 +395,26 @@
                   <span class="font-medium text-slate-800 dark:text-slate-100 truncate">{c.otherTitle}</span>
                   <span class="shrink-0 text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded {c.type === 'link' ? 'bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-200' : 'bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300'}">{c.type}{c.type === 'similar' ? ` ${c.weight.toFixed(2)}` : ''}</span>
                 </div>
-                {#if c.matches && c.matches.length}
-                  <ul class="mt-1 space-y-0.5">
-                    {#each c.matches as m}
-                      <li class="text-xs text-slate-500 dark:text-slate-400">
+              </button>
+              {#if c.matches && c.matches.length}
+                <ul class="mt-1 space-y-0.5">
+                  {#each c.matches as m}
+                    <li class="text-xs text-slate-500 dark:text-slate-400">
+                      <button
+                        type="button"
+                        class="w-full text-left hover:text-blue-600 dark:hover:text-blue-400"
+                        title="Jump to “{m.other}” in {c.otherTitle}"
+                        onclick={() => openSection(c.otherId, m.otherAnchor, m.otherSnippet)}
+                      >
                         <span class="text-slate-700 dark:text-slate-300">{m.self}</span>
-                        <span class="text-slate-400"> ↔ </span>
+                        <span class="text-slate-400"> → </span>
                         <span class="text-slate-700 dark:text-slate-300">{m.other}</span>
                         <span class="text-slate-400 tabular-nums"> · {m.score.toFixed(2)}</span>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-              </button>
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
             </li>
           {/each}
           {#if active.connections.length === 0}

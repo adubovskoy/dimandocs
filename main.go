@@ -125,7 +125,7 @@ func main() {
 				for path, list := range chunks {
 					vs := make([]ChunkVec, len(list))
 					for i, c := range list {
-						vs[i] = ChunkVec{Section: c.Section, Embedding: c.Embedding}
+						vs[i] = ChunkVec{Section: c.Section, Text: c.Text, Embedding: c.Embedding}
 					}
 					cv[path] = vs
 				}

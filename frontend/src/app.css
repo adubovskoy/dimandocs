@@ -105,3 +105,8 @@
 .prose hr {
   @apply border-slate-300 dark:border-slate-700 my-8;
 }
+
+.section-highlight {
+  background-color: rgba(250, 204, 21, 0.3);
+  border-radius: 0.25rem;
+}

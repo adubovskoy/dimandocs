@@ -4,8 +4,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+func TestRenderMarkdownGeneratesHeadingIDs(t *testing.T) {
+	html := renderMarkdown("# Title\n\n## Deployment Steps\n\nText.\n")
+	if !strings.Contains(html, `id="deployment-steps"`) {
+		t.Errorf("expected auto heading id, got:\n%s", html)
+	}
+}
 
 func TestHandleGraphReturnsJSON(t *testing.T) {
 	a := &App{
@@ -60,5 +68,12 @@ func TestHandleGraphNilGraph(t *testing.T) {
 	}
 	if len(resp.Nodes) != 0 || len(resp.Edges) != 0 {
 		t.Errorf("expected empty arrays, got %d/%d", len(resp.Nodes), len(resp.Edges))
+	}
+}
+
+func TestSearchResultAnchorField(t *testing.T) {
+	r := SearchResultJSON{Anchor: sectionAnchor("Deployment Steps")}
+	if r.Anchor != "deployment-steps" {
+		t.Errorf("Anchor = %q, want deployment-steps", r.Anchor)
 	}
 }
