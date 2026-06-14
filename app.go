@@ -344,6 +344,11 @@ func (a *App) vectorSearch(query string) ([]SearchResultJSON, error) {
 	seenDocs := make(map[string]bool)
 
 	for _, r := range results {
+		// Drop loose matches below the configured similarity cutoff.
+		if float64(r.Score) < a.Config.Embeddings.MinScore {
+			continue
+		}
+
 		// Find the full document
 		var doc *Document
 		for i := range a.Documents {

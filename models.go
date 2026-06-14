@@ -19,6 +19,9 @@ type EmbeddingsConfig struct {
 	APIKey   string `json:"api_key"` // Supports ${ENV_VAR} syntax
 	BaseURL  string `json:"base_url,omitempty"`
 	DBPath   string `json:"db_path"` // Path to embeddings database
+	// MinScore drops semantic-search results below this cosine similarity
+	// (0 = no cutoff). Useful on small corpora where top-N returns loose matches.
+	MinScore float64 `json:"min_score,omitempty"`
 }
 
 // MCPConfig represents MCP server configuration

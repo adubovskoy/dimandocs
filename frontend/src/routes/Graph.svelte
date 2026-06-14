@@ -104,7 +104,13 @@
     cy.elements().remove()
     cy.add(makeElements(nodes, edges))
     cy.batch(() => {
-      matched.forEach((id) => cy.getElementById(id).addClass('match'))
+      matched.forEach((id) => {
+        const node = cy.getElementById(id)
+        const r = resultByPath.get(id)
+        const score = r && typeof r.Score === 'number' ? ` · ${r.Score.toFixed(2)}` : ''
+        node.data('matchLabel', `${node.data('label')}${score}`)
+        node.addClass('match')
+      })
     })
     cy.one('layoutstop', fit)
     cy.layout(layoutOpts).run()
@@ -219,7 +225,13 @@
             selector: 'node',
             style: {
               'background-color': 'data(color)',
-              label: '',
+              label: 'data(label)',
+              'font-size': 8,
+              color: '#94a3b8',
+              'text-opacity': 0.4,
+              'text-valign': 'bottom',
+              'text-halign': 'center',
+              'text-margin-y': 2,
               width: 'mapData(degree, 0, 10, 14, 46)',
               height: 'mapData(degree, 0, 10, 14, 46)',
             },
@@ -230,6 +242,7 @@
               label: 'data(label)',
               'font-size': 9,
               color: '#cbd5e1',
+              'text-opacity': 1,
               'text-valign': 'bottom',
               'text-halign': 'center',
               'text-margin-y': 3,
@@ -245,6 +258,7 @@
               label: 'data(fullLabel)',
               'font-size': 13,
               color: '#f8fafc',
+              'text-opacity': 1,
               'text-valign': 'bottom',
               'text-halign': 'center',
               'text-margin-y': 4,
@@ -262,9 +276,10 @@
             style: {
               'border-width': 4,
               'border-color': '#facc15',
-              label: 'data(label)',
+              label: 'data(matchLabel)',
               'font-size': 10,
               color: '#facc15',
+              'text-opacity': 1,
               'text-valign': 'bottom',
               'text-halign': 'center',
               'text-margin-y': 3,
