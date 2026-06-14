@@ -42,6 +42,8 @@
       const matches = (e.matches || []).map((m) => ({
         self: mine ? m.sourceSection : m.targetSection,
         other: mine ? m.targetSection : m.sourceSection,
+        otherAnchor: mine ? m.targetAnchor : m.sourceAnchor,
+        otherSnippet: mine ? m.targetSnippet : m.sourceSnippet,
         score: m.score,
       }))
       out.push({
@@ -85,6 +87,12 @@
 
   function openDoc(id) {
     if (id && window.__navigate) window.__navigate(`/doc/${id}`)
+  }
+
+  function openSection(id, anchor, snippet) {
+    if (!id || !window.__navigate) return
+    const href = anchor ? `/doc/${id}#${anchor}` : `/doc/${id}`
+    window.__navigate(href, { anchor: anchor || '', snippet: snippet || '' })
   }
 
   onMount(async () => {
@@ -278,10 +286,17 @@
                   <ul class="mt-1 space-y-0.5">
                     {#each c.matches as m}
                       <li class="text-xs text-slate-500 dark:text-slate-400">
-                        <span class="text-slate-700 dark:text-slate-300">{m.self}</span>
-                        <span class="text-slate-400"> ↔ </span>
-                        <span class="text-slate-700 dark:text-slate-300">{m.other}</span>
-                        <span class="text-slate-400 tabular-nums"> · {m.score.toFixed(2)}</span>
+                        <button
+                          type="button"
+                          class="w-full text-left hover:text-blue-600 dark:hover:text-blue-400"
+                          title="Jump to “{m.other}” in {c.otherTitle}"
+                          onclick={(e) => { e.stopPropagation(); openSection(c.otherId, m.otherAnchor, m.otherSnippet) }}
+                        >
+                          <span class="text-slate-700 dark:text-slate-300">{m.self}</span>
+                          <span class="text-slate-400"> → </span>
+                          <span class="text-slate-700 dark:text-slate-300">{m.other}</span>
+                          <span class="text-slate-400 tabular-nums"> · {m.score.toFixed(2)}</span>
+                        </button>
                       </li>
                     {/each}
                   </ul>
