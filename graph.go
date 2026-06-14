@@ -6,6 +6,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/russross/blackfriday/v2"
 )
 
 // Graph is the knowledge graph of documents and their relationships.
@@ -63,6 +66,43 @@ func cosineSimilarity(a, b []float32) float64 {
 		return 0
 	}
 	return dot / (math.Sqrt(na) * math.Sqrt(nb))
+}
+
+// snippetMaxChars bounds the length of chunk snippets attached to similarity
+// edges, keeping the /api/graph payload small.
+const snippetMaxChars = 120
+
+// sectionAnchor returns the URL-fragment anchor for a section title, matching
+// the heading id that blackfriday's AutoHeadingIDs extension generates for the
+// same text. Empty/whitespace titles (e.g. pre-heading "intro" content) yield
+// "" so callers link to the top of the document.
+func sectionAnchor(title string) string {
+	if strings.TrimSpace(title) == "" {
+		return ""
+	}
+	return blackfriday.SanitizedAnchorName(title)
+}
+
+// snippetOf returns a short leading slice of text for highlighting: the first
+// sentence when it fits within max runes, otherwise the first max runes broken
+// on a word boundary. Returns "" for empty input.
+func snippetOf(text string, max int) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	if i := strings.IndexAny(text, ".!?\n"); i > 0 && utf8.RuneCountInString(text[:i+1]) <= max {
+		return strings.TrimSpace(text[:i+1])
+	}
+	if utf8.RuneCountInString(text) <= max {
+		return text
+	}
+	runes := []rune(text)
+	cut := string(runes[:max])
+	if sp := strings.LastIndex(cut, " "); sp > max/2 {
+		cut = cut[:sp]
+	}
+	return strings.TrimSpace(cut)
 }
 
 var (

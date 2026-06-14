@@ -287,3 +287,36 @@ func TestEnrichSimilarEdgesEmptySectionLabel(t *testing.T) {
 			edges[0].Matches[0].SourceSection, edges[0].Matches[0].TargetSection)
 	}
 }
+
+func TestSectionAnchor(t *testing.T) {
+	cases := map[string]string{
+		"Deployment Steps": "deployment-steps",
+		"Overview":         "overview",
+		"API & SDK":        "api-sdk",
+		"":                 "",
+		"   ":              "",
+	}
+	for in, want := range cases {
+		if got := sectionAnchor(in); got != want {
+			t.Errorf("sectionAnchor(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSnippetOf(t *testing.T) {
+	if got := snippetOf("  Hello world. More text here.  ", 120); got != "Hello world." {
+		t.Errorf("first-sentence: got %q", got)
+	}
+	if got := snippetOf("", 120); got != "" {
+		t.Errorf("empty: got %q", got)
+	}
+	long := "word " // 5 chars
+	in := ""
+	for i := 0; i < 50; i++ {
+		in += long
+	}
+	got := snippetOf(in, 20)
+	if len([]rune(got)) > 20 {
+		t.Errorf("snippet not bounded to 20 runes: got %d (%q)", len([]rune(got)), got)
+	}
+}
