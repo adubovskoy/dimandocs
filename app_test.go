@@ -70,3 +70,10 @@ func TestHandleGraphNilGraph(t *testing.T) {
 		t.Errorf("expected empty arrays, got %d/%d", len(resp.Nodes), len(resp.Edges))
 	}
 }
+
+func TestSearchResultAnchorField(t *testing.T) {
+	r := SearchResultJSON{Anchor: sectionAnchor("Deployment Steps")}
+	if r.Anchor != "deployment-steps" {
+		t.Errorf("Anchor = %q, want deployment-steps", r.Anchor)
+	}
+}

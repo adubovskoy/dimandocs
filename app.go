@@ -292,10 +292,11 @@ func (a *App) handleAPIDocument(w http.ResponseWriter, r *http.Request) {
 // SearchResult represents a search result with optional score
 type SearchResultJSON struct {
 	Document
-	Score       float32 `json:"Score,omitempty"`
-	ChunkText   string  `json:"ChunkText,omitempty"`
-	SectionTitle string `json:"SectionTitle,omitempty"`
-	IsVectorSearch bool `json:"IsVectorSearch"`
+	Score          float32 `json:"Score,omitempty"`
+	ChunkText      string  `json:"ChunkText,omitempty"`
+	SectionTitle   string  `json:"SectionTitle,omitempty"`
+	Anchor         string  `json:"Anchor,omitempty"`
+	IsVectorSearch bool    `json:"IsVectorSearch"`
 }
 
 // handleSearch handles search API requests
@@ -363,10 +364,11 @@ func (a *App) vectorSearch(query string) ([]SearchResultJSON, error) {
 		seenDocs[doc.RelPath] = true
 
 		searchResults = append(searchResults, SearchResultJSON{
-			Document:      *doc,
-			Score:         r.Score,
-			ChunkText:     r.Chunk.ChunkText,
-			SectionTitle:  r.Chunk.SectionTitle,
+			Document:       *doc,
+			Score:          r.Score,
+			ChunkText:      r.Chunk.ChunkText,
+			SectionTitle:   r.Chunk.SectionTitle,
+			Anchor:         sectionAnchor(r.Chunk.SectionTitle),
 			IsVectorSearch: true,
 		})
 	}
@@ -385,7 +387,7 @@ func (a *App) textSearch(query string) []SearchResultJSON {
 			strings.Contains(strings.ToLower(doc.Content), queryLower) ||
 			strings.Contains(strings.ToLower(doc.Overview), queryLower) {
 			results = append(results, SearchResultJSON{
-				Document:      doc,
+				Document:       doc,
 				IsVectorSearch: false,
 			})
 		}
